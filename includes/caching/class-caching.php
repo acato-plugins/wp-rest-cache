@@ -27,7 +27,7 @@ class Caching {
 	 *
 	 * @var string DB_VERSION The current version of the database tables.
 	 */
-	const DB_VERSION = '2026.4.3';
+	const DB_VERSION = '2026.4.5';
 
 	/**
 	 * The table name for the table where caches are stored together with their statistics.
@@ -1973,6 +1973,8 @@ class Caching {
 			$this->upgrade_2026_4_0();
 		} elseif ( $version && version_compare( '2026.4.3', $version, '>' ) ) {
 			$this->upgrade_2026_4_3();
+		} elseif ( $version && version_compare( '2026.4.5', $version, '>' ) ) {
+			$this->upgrade_2026_4_5();
 		}
 	}
 
@@ -1993,6 +1995,16 @@ class Caching {
 	 * @return void
 	 */
 	private function upgrade_2026_4_3() {
+		$this->delete_all_caches( true );
+	}
+
+	/**
+	 * Delete all caches, as caches created before this version could contain responses generated for a query string
+	 * that differs from the one in the cache key, which were served to all visitors.
+	 *
+	 * @return void
+	 */
+	private function upgrade_2026_4_5() {
 		$this->delete_all_caches( true );
 	}
 
