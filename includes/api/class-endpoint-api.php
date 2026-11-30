@@ -719,11 +719,11 @@ class Endpoint_Api {
 				 *
 				 * @param boolean $disable_cors_headers True if CORS headers should not be send.
 				 */
+				$headers = $cache['headers'];
 				if ( false === apply_filters( 'wp_rest_cache/disable_cors_headers', false ) ) {
-					$this->rest_send_cors_headers( '' );
+					$headers = $this->rest_send_cors_headers( $headers );
 				}
 
-				$headers = $cache['headers'];
 				/**
 				 * Filter the cached headers prior to outputting them with the cached response.
 				 *
@@ -755,10 +755,11 @@ class Endpoint_Api {
 	/**
 	 * Sends Cross-Origin Resource Sharing headers with API requests.
 	 *
-	 * @param mixed $value Response data.
-	 * @return mixed Response data.
+	 * @param array<string,string> $headers The cached headers of the response.
+	 * @return array<string,string> The cached headers, without the Access-Control-Allow-Methods header once it has been
+	 *                              sent (or omitted) here.
 	 */
-	private function rest_send_cors_headers( $value ) {
+	private function rest_send_cors_headers( $headers ) {
 		$origin         = get_http_origin();
 		$request_method = isset( $_SERVER['REQUEST_METHOD'] ) ? filter_var( $_SERVER['REQUEST_METHOD'], FILTER_SANITIZE_FULL_SPECIAL_CHARS ) : 'GET';
 
@@ -768,14 +769,75 @@ class Endpoint_Api {
 				$origin = esc_url_raw( $origin );
 			}
 			header( 'Access-Control-Allow-Origin: ' . $origin );
-			header( 'Access-Control-Allow-Methods: OPTIONS, GET, POST, PUT, PATCH, DELETE' );
+			if ( function_exists( 'is_wp_version_compatible' ) && is_wp_version_compatible( '7.2' ) ) {
+				$headers = $this->send_cors_allowed_methods( $headers );
+			} else {
+				header( 'Access-Control-Allow-Methods: OPTIONS, GET, POST, PUT, PATCH, DELETE' );
+			}
 			header( 'Access-Control-Allow-Credentials: true' );
 			header( 'Vary: Origin', false );
 		} elseif ( ! headers_sent() && 'GET' === $request_method ) {
 			header( 'Vary: Origin' );
 		}
 
-		return $value;
+		return $headers;
+	}
+
+	/**
+	 * Send the Access-Control-Allow-Methods header the way WordPress 7.2+ does.
+	 *
+	 * Since WordPress 7.2 core starts from the methods the response set itself (if any), runs them through the
+	 * `rest_allowed_cors_methods` filter and omits the header for an empty list. Do the same for a cached response, and
+	 * take the response's own header out of the cached headers, so replaying them doesn't overwrite the result.
+	 *
+	 * Note: a cached response is served while must-use plugins load, so only a `rest_allowed_cors_methods` callback
+	 * added in a must-use plugin is applied to it.
+	 *
+	 * @param array<string,string> $headers The cached headers of the response.
+	 * @return array<string,string> The cached headers, without the Access-Control-Allow-Methods header.
+	 */
+	private function send_cors_allowed_methods( $headers ) {
+		$own_methods = [];
+		foreach ( $headers as $key => $value ) {
+			if ( 'access-control-allow-methods' === strtolower( $key ) ) {
+				$own_methods = $this->parse_cors_methods( $value );
+				unset( $headers[ $key ] );
+			}
+		}
+		$allow_methods = $own_methods ? $own_methods : [ 'OPTIONS', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE' ];
+
+		/** This filter is documented in wp-includes/rest-api.php */
+		$filtered = apply_filters( 'rest_allowed_cors_methods', $allow_methods, null ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Core filter.
+
+		// Like core, ignore a filter result that is neither an array nor a string.
+		if ( is_array( $filtered ) || is_string( $filtered ) ) {
+			$allow_methods = $this->parse_cors_methods( $filtered );
+		}
+
+		if ( ! empty( $allow_methods ) ) {
+			header( 'Access-Control-Allow-Methods: ' . implode( ', ', $allow_methods ) );
+		}
+
+		return $headers;
+	}
+
+	/**
+	 * Parse a list of HTTP methods, keeping only valid method tokens (RFC 9110, section 9.1), as core does.
+	 *
+	 * @param mixed $methods An array of methods, or a comma-separated string.
+	 * @return string[] The valid methods.
+	 */
+	private function parse_cors_methods( $methods ) {
+		if ( is_array( $methods ) ) {
+			// Join the entries so each one is split like a string value, as in array( 'GET, POST' ).
+			$methods = implode( ',', array_filter( $methods, 'is_string' ) );
+		} elseif ( ! is_string( $methods ) ) {
+			return [];
+		}
+
+		$methods = preg_grep( '/^[!#$%&\'*+.^_`|~0-9A-Za-z-]+$/D', array_unique( wp_parse_list( $methods ) ) );
+
+		return is_array( $methods ) ? array_values( $methods ) : [];
 	}
 
 	/**
