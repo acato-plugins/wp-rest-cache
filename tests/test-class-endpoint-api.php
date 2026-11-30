@@ -33,6 +33,7 @@ class Test_Endpoint_Api extends Caching_Test_Case {
 			'REQUEST_URI'    => $_SERVER['REQUEST_URI']    ?? null,
 			'REQUEST_METHOD'  => $_SERVER['REQUEST_METHOD'] ?? null,
 			'HTTP_X_WP_NONCE' => $_SERVER['HTTP_X_WP_NONCE'] ?? null,
+			'QUERY_STRING'    => $_SERVER['QUERY_STRING'] ?? null,
 		];
 	}
 
@@ -95,6 +96,57 @@ class Test_Endpoint_Api extends Caching_Test_Case {
 		$result = $this->invoke_private( $api, 'build_request_uri', [] );
 
 		$this->assertSame( '/wp-json/wp/v2/posts', $result );
+	}
+
+	public function test_build_request_uri_does_not_strip_home_url_inside_the_query_string() {
+		$_SERVER['REQUEST_URI'] = '/wp-json/wp/v2/posts?slug=b&sl' . Util::get_home_url() . 'ug=a';
+
+		$api    = new Endpoint_Api();
+		$result = $this->invoke_private( $api, 'build_request_uri', [] );
+
+		$this->assertStringContainsString( 'slug=b', $result );
+		$this->assertStringNotContainsString( 'slug=a', $result );
+	}
+
+	public function test_build_request_uri_is_ambiguous_when_sanitizing_changes_the_uri() {
+		$_SERVER['REQUEST_URI'] = "/wp-json/wp/v2/posts?_fields=id&sl\xFFug=a";
+
+		$api = new Endpoint_Api();
+		$this->invoke_private( $api, 'build_request_uri', [] );
+
+		$this->assertTrue( $this->get_private_property( $api, 'request_uri_is_ambiguous' ) );
+	}
+
+	public function test_build_request_uri_is_ambiguous_when_query_string_differs() {
+		$_SERVER['REQUEST_URI']  = '/wp-json/wp/v2/posts?slug=a';
+		$_SERVER['QUERY_STRING'] = 'slug=b';
+
+		$api = new Endpoint_Api();
+		$this->invoke_private( $api, 'build_request_uri', [] );
+
+		$this->assertTrue( $this->get_private_property( $api, 'request_uri_is_ambiguous' ) );
+	}
+
+	public function test_build_request_uri_allows_extra_parameters_in_query_string() {
+		// A web server rewrite can add parameters, e.g. rest_route.
+		$_SERVER['REQUEST_URI']  = '/wp-json/wp/v2/posts?slug=a';
+		$_SERVER['QUERY_STRING'] = 'rest_route=/wp/v2/posts&slug=a';
+
+		$api = new Endpoint_Api();
+		$this->invoke_private( $api, 'build_request_uri', [] );
+
+		$this->assertFalse( $this->get_private_property( $api, 'request_uri_is_ambiguous' ) );
+	}
+
+	public function test_skip_caching_when_request_uri_is_ambiguous() {
+		$_SERVER['REQUEST_URI']    = '/wp-json/wp/v2/posts?slug=a';
+		$_SERVER['QUERY_STRING']   = 'slug=b';
+		$_SERVER['REQUEST_METHOD'] = 'GET';
+
+		$api = new Endpoint_Api();
+		$this->invoke_private( $api, 'build_cache_key', [] );
+
+		$this->assertTrue( $api->skip_caching() );
 	}
 
 	// ---------- build_cache_key ----------
@@ -370,6 +422,49 @@ class Test_Endpoint_Api extends Caching_Test_Case {
 		$api->save_cache( [ 'id' => 1 ], null, new \WP_REST_Request( 'GET', '/wp/v2/pages/1' ) );
 
 		$this->assertSame( 1, $this->count_cache_rows() );
+	}
+
+	public function test_save_cache_does_not_persist_when_request_lacks_a_key_parameter() {
+		$api = new Endpoint_Api();
+		$this->arrange_request( $api, '/wp-json/wp/v2/posts?slug=a', 'GET' );
+
+		$request = new \WP_REST_Request( 'GET', '/wp/v2/posts' );
+		$request->set_query_params( [ 'slhttp://example.org/ug' => 'a' ] );
+		$api->save_cache( [ [ 'id' => 1 ] ], null, $request );
+
+		$this->assertSame( 0, $this->count_cache_rows() );
+	}
+
+	public function test_save_cache_persists_when_request_has_all_key_parameters() {
+		$api = new Endpoint_Api();
+		$this->arrange_request( $api, '/wp-json/wp/v2/posts?slug=a', 'GET' );
+
+		$request = new \WP_REST_Request( 'GET', '/wp/v2/posts' );
+		$request->set_query_params( [ 'slug' => 'a' ] );
+		$api->save_cache( [ [ 'id' => 1 ] ], null, $request );
+
+		$this->assertSame( 1, $this->count_cache_rows() );
+	}
+
+	public function test_save_cache_uses_route_object_type_when_response_has_no_type() {
+		global $wpdb;
+		$api = new Endpoint_Api();
+		$this->arrange_request( $api, '/wp-json/wp/v2/posts?_fields=id%2Cslug&slug=a', 'GET' );
+
+		$request = new \WP_REST_Request( 'GET', '/wp/v2/posts' );
+		$request->set_query_params( [ '_fields' => 'id,slug', 'slug' => 'a' ] );
+		$api->save_cache( [ [ 'id' => 1, 'slug' => 'a' ] ], null, $request );
+
+		$this->assertSame( 'post', $wpdb->get_var( "SELECT `object_type` FROM `{$wpdb->prefix}wrc_caches`" ) );
+	}
+
+	public function test_get_route_object_type() {
+		$api = new Endpoint_Api();
+
+		$this->assertSame( 'post', $this->invoke_private( $api, 'get_route_object_type', [ '/wp/v2/posts/1' ] ) );
+		$this->assertSame( 'page', $this->invoke_private( $api, 'get_route_object_type', [ '/wp/v2/pages' ] ) );
+		$this->assertSame( 'post_tag', $this->invoke_private( $api, 'get_route_object_type', [ '/wp/v2/tags' ] ) );
+		$this->assertSame( '', $this->invoke_private( $api, 'get_route_object_type', [ '/wp/v2/postsx' ] ) );
 	}
 
 	// ----- helpers -----

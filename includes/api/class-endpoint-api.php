@@ -35,6 +35,14 @@ class Endpoint_Api {
 	private $request_uri;
 
 	/**
+	 * Whether the normalised request URI might not describe the request WordPress core handles.
+	 *
+	 * @access private
+	 * @var    bool $request_uri_is_ambiguous True if the request URI can not safely be used in the cache key.
+	 */
+	private $request_uri_is_ambiguous = false;
+
+	/**
 	 * The current cache key.
 	 *
 	 * @access private
@@ -111,10 +119,23 @@ class Endpoint_Api {
 	 * @return string The request URI.
 	 */
 	private function build_request_uri() {
+		$this->request_uri_is_ambiguous = false;
+
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- compared with its sanitized version below.
+		$raw_request_uri = isset( $_SERVER['REQUEST_URI'] ) ? (string) $_SERVER['REQUEST_URI'] : '';
 		// No filter_input, see https://stackoverflow.com/questions/25232975/php-filter-inputinput-server-request-method-returns-null/36205923.
-		$request_uri = filter_var( $_SERVER['REQUEST_URI'], FILTER_SANITIZE_URL );
-		// Remove home_url from request_uri for uri's with WordPress in a subdir (like /wp).
-		$request_uri = str_replace( Util::get_home_url(), '', $request_uri );
+		$request_uri = (string) filter_var( $raw_request_uri, FILTER_SANITIZE_URL );
+		// WordPress core uses the unsanitized URI, if sanitizing changes it the cache key would describe another request.
+		if ( $request_uri !== $raw_request_uri ) {
+			$this->request_uri_is_ambiguous = true;
+		}
+
+		// Remove home_url from the start of request_uri (for absolute request URIs). Never remove it anywhere else, it
+		// could be part of a parameter name or value, which WordPress core does not remove.
+		$home_url = Util::get_home_url();
+		if ( '' !== $home_url && str_starts_with( $request_uri, $home_url ) ) {
+			$request_uri = substr( $request_uri, strlen( $home_url ) );
+		}
 
 		// remove subsite path from request_uri.
 		if ( is_multisite() ) {
@@ -132,6 +153,20 @@ class Endpoint_Api {
 
 		if ( isset( $uri_parts['query'] ) && ! empty( $uri_parts['query'] ) ) {
 			parse_str( $uri_parts['query'], $params );
+
+			// Every parameter in the cache key must have the same value in the query string WordPress core uses ($_GET).
+			// The web server may add parameters (e.g. rest_route through a rewrite), so only the URI's parameters are compared.
+			if ( isset( $_SERVER['QUERY_STRING'] ) ) {
+				// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- only compared, never output.
+				parse_str( (string) $_SERVER['QUERY_STRING'], $query_params );
+				foreach ( $params as $key => $value ) {
+					if ( ! array_key_exists( $key, $query_params ) || $query_params[ $key ] !== $value ) {
+						$this->request_uri_is_ambiguous = true;
+						break;
+					}
+				}
+			}
+
 			ksort( $params );
 			$uncached_parameters = get_option( 'wp_rest_cache_uncached_parameters', [] );
 			if ( $uncached_parameters ) {
@@ -437,6 +472,11 @@ class Endpoint_Api {
 			return $result;
 		}
 
+		// Never cache a response that was generated without a parameter that is in the cache key.
+		if ( $request instanceof \WP_REST_Request && ! $this->request_uri_matches_query_params( $request ) ) {
+			return $result;
+		}
+
 		$user_id = get_current_user_id();
 
 		/**
@@ -501,9 +541,65 @@ class Endpoint_Api {
 			'data'    => $result,
 			'headers' => $this->response_headers,
 		);
+		// A response without a type (e.g. limited with `_fields`) gets the object type of the route, so it is still flushed.
+		$route_object_type      = $request instanceof \WP_REST_Request ? $this->get_route_object_type( $request->get_route() ) : '';
+		$route_object_type_hook = function ( $object_type ) use ( $route_object_type ) {
+			return 'unknown' === $object_type && '' !== $route_object_type ? $route_object_type : $object_type;
+		};
+		add_filter( 'wp_rest_cache/determine_object_type', $route_object_type_hook, 5 );
+
 		\WP_Rest_Cache_Plugin\Includes\Caching\Caching::get_instance()->set_cache( $this->cache_key, $data, 'endpoint', $this->request_uri, '', $this->request_headers, $request_method );
 
+		remove_filter( 'wp_rest_cache/determine_object_type', $route_object_type_hook, 5 );
+
 		return $result;
+	}
+
+	/**
+	 * Check if all parameters in the cache key were received by the REST request.
+	 *
+	 * @param \WP_REST_Request $request The REST request used to generate the response.
+	 *
+	 * @return bool True if every query parameter in the cache key is a query parameter of the REST request.
+	 */
+	private function request_uri_matches_query_params( $request ) {
+		$query = wp_parse_url( (string) $this->request_uri, PHP_URL_QUERY );
+		if ( empty( $query ) ) {
+			return true;
+		}
+
+		parse_str( $query, $params );
+
+		return [] === array_diff_key( $params, $request->get_query_params() );
+	}
+
+	/**
+	 * Determine the post type or taxonomy of a REST route.
+	 *
+	 * @param string $route The REST route, e.g. /wp/v2/posts/1.
+	 *
+	 * @return string The post type or taxonomy, or an empty string if it could not be determined.
+	 */
+	private function get_route_object_type( $route ) {
+		$route = untrailingslashit( (string) $route );
+		if ( '' === $route ) {
+			return '';
+		}
+
+		$objects = array_merge(
+			array_values( get_post_types( [ 'show_in_rest' => true ], 'objects' ) ),
+			array_values( get_taxonomies( [ 'show_in_rest' => true ], 'objects' ) )
+		);
+		foreach ( $objects as $object ) {
+			$namespace = ! empty( $object->rest_namespace ) ? $object->rest_namespace : 'wp/v2';
+			$rest_base = ! empty( $object->rest_base ) ? $object->rest_base : $object->name;
+			$base      = '/' . trim( $namespace, '/' ) . '/' . trim( $rest_base, '/' );
+			if ( $route === $base || str_starts_with( $route, $base . '/' ) ) {
+				return $object->name;
+			}
+		}
+
+		return '';
 	}
 
 	/**
@@ -524,6 +620,11 @@ class Endpoint_Api {
 		 * @param bool $skip_caching True if cache should be skipped.
 		 */
 		if ( apply_filters( 'wp_rest_cache/skip_caching', false ) ) {
+			return true;
+		}
+
+		// Never read or write a cache with a key that might not describe the request WordPress core handles.
+		if ( $this->request_uri_is_ambiguous ) {
 			return true;
 		}
 

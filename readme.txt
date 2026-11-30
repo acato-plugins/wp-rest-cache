@@ -4,7 +4,7 @@ Tags: cache, wp-rest-api, api, rest, rest cache
 Requires at least: 4.7
 Tested up to: 7.0
 Requires PHP: 7.0
-Stable tag: 2026.4.4
+Stable tag: 2026.4.5
 License: GPLv3
 License URI: http://www.gnu.org/licenses/gpl.html
 
@@ -198,6 +198,12 @@ You can report security bugs through the Patchstack Vulnerability Disclosure Pro
 5. Cache details page - Cache data.
 
 == Changelog ==
+
+= 2026.4.5 =
+Release Date: November 30th, 2026
+
+Security: Unauthenticated visitors could poison the cache with a query string that WordPress core reads differently than the cache key: the home URL was removed anywhere in the request URI (also inside parameter names and values) and bytes removed by URL sanitization were dropped from the cache key only. The home URL is now only removed from the start of the request URI, and requests whose query string does not match the cache key are no longer cached. It was reported by Kang MinSeok (AhnLab) through Patchstack. All existing caches are flushed on update.
+Improvement: Responses without a `type` field (e.g. limited with `_fields`) now get the post type or taxonomy of the requested route as object type, so they are flushed when content of that type changes.
 
 = 2026.4.4 =
 Release Date: November 26th, 2026
