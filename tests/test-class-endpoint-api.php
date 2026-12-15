@@ -333,6 +333,58 @@ class Test_Endpoint_Api extends Caching_Test_Case {
 		$this->assertSame( 0, $this->count_cache_rows() );
 	}
 
+	/**
+	 * A skip filter callback of a regular plugin that throws (like PublishPress Revisions 3.5.15, which merges an
+	 * undefined variable) runs for the first time when the response is saved: the response is sent uncached instead of
+	 * the request ending in a fatal error.
+	 *
+	 * @dataProvider provide_late_filters
+	 *
+	 * @param string $hook The filter the failing callback is added to.
+	 */
+	public function test_save_cache_sends_the_response_uncached_when_a_late_filter_callback_throws( $hook ) {
+		update_option( 'wp_rest_cache_allowed_endpoints', [ 'wp/v2' => [ 'posts' ] ] );
+		$api = new Endpoint_Api();
+		$this->arrange_request( $api, '/wp-json/wp/v2/posts', 'GET' );
+		$key = $this->get_private_property( $api, 'cache_key' );
+		$this->set_private_property( $api, 'cache_key_filter_args', [ $key, '/wp-json/wp/v2/posts', [], '' ] );
+		$this->set_private_property( $api, 'request', new \WP_REST_Request() );
+		$this->set_private_property( $api, 'request_body', '' );
+
+		add_filter(
+			$hook,
+			function () {
+				return array_merge( null, [ 'rvy_ajax_field' ] ); // @phpstan-ignore argument.type
+			}
+		);
+		// Record the warning instead of triggering it.
+		$errors = [];
+		$record = function ( $trigger, $function_name, $message ) use ( &$errors ) {
+			$errors[] = $message;
+			return false;
+		};
+		add_filter( 'wp_trigger_error_trigger_error', $record, 10, 3 );
+
+		$result = $api->save_cache( [ 'id' => 1 ] );
+
+		$this->assertSame( [ 'id' => 1 ], $result, 'The response is still sent' );
+		$this->assertSame( 0, $this->count_cache_rows() );
+		$this->assertCount( 1, $errors );
+		$this->assertStringContainsString( 'array_merge(): Argument #1', $errors[0] );
+	}
+
+	/**
+	 * The filters that run again when a response is saved.
+	 *
+	 * @return array<string,array{string}>
+	 */
+	public function provide_late_filters() {
+		return [
+			'skip caching' => [ 'wp_rest_cache/skip_caching' ],
+			'cache key'    => [ 'wp_rest_cache/cache_key' ],
+		];
+	}
+
 	public function test_save_cache_does_not_persist_when_data_status_is_not_200() {
 		// `data.status` is what WP REST sets when the handler returns a WP_Error.
 		$result = [ 'data' => [ 'status' => 404 ] ];
