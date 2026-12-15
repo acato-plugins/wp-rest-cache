@@ -259,6 +259,12 @@ $wprc_datetime_format = get_option( 'date_format' ) . ' ' . get_option( 'time_fo
 					</td>
 					<td class="column-primary">
 						<strong class="wprc-log-location"><?php echo esc_html( $wprc_entry->location ); ?></strong>
+						<?php if ( Problem_Log::SOURCE_DATABASE === $wprc_entry->source ) : ?>
+							<p class="wprc-log-detail"><?php echo esc_html( $wprc_entry->message ); ?></p>
+							<?php if ( '' !== $wprc_entry->sample ) : ?>
+								<p class="wprc-log-detail"><code class="wprc-log-sample"><?php echo esc_html( $wprc_entry->sample ); ?></code></p>
+							<?php endif; ?>
+						<?php else : ?>
 						<p class="wprc-log-detail">
 							<?php
 							printf(
@@ -272,8 +278,9 @@ $wprc_datetime_format = get_option( 'date_format' ) . ' ' . get_option( 'time_fo
 								<code class="wprc-log-sample"><?php echo esc_html( $wprc_entry->sample ); ?></code>
 							<?php endif; ?>
 						</p>
-						<?php if ( '' !== $wprc_entry->message ) : ?>
+							<?php if ( '' !== $wprc_entry->message ) : ?>
 							<p class="description"><?php echo esc_html( Log_Admin::describe_message( $wprc_entry->message ) ); ?></p>
+						<?php endif; ?>
 						<?php endif; ?>
 					</td>
 					<td class="column-caller">
