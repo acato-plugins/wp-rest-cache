@@ -2770,7 +2770,9 @@ class Caching {
 					UNIQUE INDEX `cache_key` (`cache_key`),
 					KEY `cache_type` (`cache_type`),
 					KEY `non_single_caches` (`cache_type`, `object_type`, `is_single`),
-					KEY `stale_caches` (`expiration`, `cleaned`, `deleted`)
+					KEY `stale_caches` (`expiration`, `cleaned`, `deleted`),
+					KEY `cache_list` (`cache_type`, `deleted`),
+					KEY `request_uri` (`request_uri`(191))
 				)";
 
 			dbDelta( $sql_caches );
