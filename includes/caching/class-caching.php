@@ -298,6 +298,11 @@ class Caching {
 	 */
 	public function delete_cache( $cache_key, $force = false ) {
 		global $wpdb;
+		$cache_key = Problem_Log::get_instance()->argument_string( $cache_key, __METHOD__, 'cache_key' );
+		if ( '' === $cache_key ) {
+			return;
+		}
+
 		delete_transient( $this->transient_key( $cache_key ) );
 
 		$cache_id = $this->get_cache_row_id( $cache_key );
@@ -342,6 +347,11 @@ class Caching {
 	 */
 	public function delete_cache_by_endpoint( $endpoint, $strictness = self::FLUSH_STRICT, $force = false ) {
 		global $wpdb;
+
+		$endpoint = Problem_Log::get_instance()->argument_string( $endpoint, __METHOD__, 'endpoint' );
+		if ( '' === $endpoint ) {
+			return false;
+		}
 
 		$uri_parts    = wp_parse_url( $endpoint );
 		$request_path = rtrim( $uri_parts['path'] ?? '', '/' );
@@ -522,6 +532,11 @@ class Caching {
 	 * @return void
 	 */
 	public function save_post( $post_id, $post, $update ) {
+		$post_id = Problem_Log::get_instance()->argument_id( $post_id, __METHOD__, 'post_id' );
+		if ( null === $post_id || ! Problem_Log::get_instance()->argument_object( $post, 'WP_Post', __METHOD__, 'post' ) ) {
+			return;
+		}
+
 		if ( 'auto-draft' === $post->post_status ) {
 			return;
 		}
@@ -540,6 +555,11 @@ class Caching {
 	 * @return void
 	 */
 	public function delete_post( $post_id ) {
+		$post_id = Problem_Log::get_instance()->argument_id( $post_id, __METHOD__, 'post_id' );
+		if ( null === $post_id ) {
+			return;
+		}
+
 		$post = get_post( $post_id );
 		if ( wp_is_post_revision( $post ) ) {
 			return;
@@ -563,6 +583,10 @@ class Caching {
 	 * @return void
 	 */
 	public function transition_post_status( $new_status, $old_status, $post ) {
+		if ( ! Problem_Log::get_instance()->argument_object( $post, 'WP_Post', __METHOD__, 'post' ) ) {
+			return;
+		}
+
 		if ( $new_status === $old_status || ( 'publish' !== $new_status && 'publish' !== $old_status ) ) {
 			return;
 		}
@@ -585,6 +609,11 @@ class Caching {
 	 * @return void
 	 */
 	public function updated_post_meta( $meta_id, $object_id, $meta_key, $_meta_value ) {
+		$object_id = Problem_Log::get_instance()->argument_id( $object_id, __METHOD__, 'object_id' );
+		if ( null === $object_id ) {
+			return;
+		}
+
 		$this->updated_meta( 'post', $meta_id, $object_id, $meta_key, $_meta_value );
 	}
 
@@ -652,6 +681,11 @@ class Caching {
 	 * @return void
 	 */
 	public function edit_attachment( $attachment_id ) {
+		$attachment_id = Problem_Log::get_instance()->argument_id( $attachment_id, __METHOD__, 'attachment_id' );
+		if ( null === $attachment_id ) {
+			return;
+		}
+
 		$this->delete_related_caches( $attachment_id, 'attachment' );
 	}
 
@@ -665,6 +699,11 @@ class Caching {
 	 * @return void
 	 */
 	public function created_term( $term_id, $tt_id, $taxonomy ) {
+		$taxonomy = Problem_Log::get_instance()->argument_string( $taxonomy, __METHOD__, 'taxonomy' );
+		if ( '' === $taxonomy ) {
+			return;
+		}
+
 		$this->delete_object_type_caches( $taxonomy );
 	}
 
@@ -678,6 +717,12 @@ class Caching {
 	 * @return void
 	 */
 	public function edited_term( $term_id, $tt_id, $taxonomy ) {
+		$term_id  = Problem_Log::get_instance()->argument_id( $term_id, __METHOD__, 'term_id' );
+		$taxonomy = Problem_Log::get_instance()->argument_string( $taxonomy, __METHOD__, 'taxonomy' );
+		if ( null === $term_id || '' === $taxonomy ) {
+			return;
+		}
+
 		$this->delete_related_caches( $term_id, $taxonomy );
 	}
 
@@ -692,6 +737,12 @@ class Caching {
 	 * @return void
 	 */
 	public function delete_term( $term, $tt_id, $taxonomy ) {
+		$term     = Problem_Log::get_instance()->argument_id( $term, __METHOD__, 'term' );
+		$taxonomy = Problem_Log::get_instance()->argument_string( $taxonomy, __METHOD__, 'taxonomy' );
+		if ( null === $term || '' === $taxonomy ) {
+			return;
+		}
+
 		$this->delete_related_caches( $term, $taxonomy, true );
 	}
 
@@ -706,6 +757,11 @@ class Caching {
 	 * @return void
 	 */
 	public function updated_term_meta( $meta_id, $object_id, $meta_key, $_meta_value ) {
+		$object_id = Problem_Log::get_instance()->argument_id( $object_id, __METHOD__, 'object_id' );
+		if ( null === $object_id ) {
+			return;
+		}
+
 		$this->updated_meta( 'term', $meta_id, $object_id, $meta_key, $_meta_value );
 	}
 
@@ -724,6 +780,11 @@ class Caching {
 	 * @return void
 	 */
 	public function set_object_terms( $object_id, $terms, $tt_ids, $taxonomy, $append, $old_tt_ids ) {
+		$object_id = Problem_Log::get_instance()->argument_id( $object_id, __METHOD__, 'object_id' );
+		if ( null === $object_id ) {
+			return;
+		}
+
 		/**
 		 * Should caches be flushed on setting object terms?
 		 *
@@ -905,6 +966,11 @@ class Caching {
 	 * @return void
 	 */
 	public function profile_update( $user_id ) {
+		$user_id = Problem_Log::get_instance()->argument_id( $user_id, __METHOD__, 'user_id' );
+		if ( null === $user_id ) {
+			return;
+		}
+
 		$this->delete_related_caches( $user_id, 'user' );
 	}
 
@@ -926,6 +992,11 @@ class Caching {
 	 * @return void
 	 */
 	public function deleted_user( $user_id ) {
+		$user_id = Problem_Log::get_instance()->argument_id( $user_id, __METHOD__, 'user_id' );
+		if ( null === $user_id ) {
+			return;
+		}
+
 		$this->delete_related_caches( $user_id, 'user', true );
 	}
 
@@ -940,6 +1011,11 @@ class Caching {
 	 * @return void
 	 */
 	public function updated_user_meta( $meta_id, $object_id, $meta_key, $_meta_value ) {
+		$object_id = Problem_Log::get_instance()->argument_id( $object_id, __METHOD__, 'object_id' );
+		if ( null === $object_id ) {
+			return;
+		}
+
 		$this->updated_meta( 'user', $meta_id, $object_id, $meta_key, $_meta_value );
 	}
 
@@ -952,6 +1028,11 @@ class Caching {
 	 * @return void
 	 */
 	public function delete_comment_related_caches( $comment_id ) {
+		$comment_id = Problem_Log::get_instance()->argument_id( $comment_id, __METHOD__, 'comment_id' );
+		if ( null === $comment_id ) {
+			return;
+		}
+
 		switch ( current_filter() ) {
 			case 'deleted_comment':
 				$force_single_delete = true;
@@ -1033,6 +1114,11 @@ class Caching {
 	 * @return void
 	 */
 	public function updated_comment_meta( $meta_id, $object_id, $meta_key, $_meta_value ) {
+		$object_id = Problem_Log::get_instance()->argument_id( $object_id, __METHOD__, 'object_id' );
+		if ( null === $object_id ) {
+			return;
+		}
+
 		$this->updated_meta( 'comment', $meta_id, $object_id, $meta_key, $_meta_value );
 	}
 
@@ -1187,6 +1273,12 @@ class Caching {
 	public function delete_related_caches( $id, $object_type, $force_single_delete = false, $delete = false ) {
 		global $wpdb;
 
+		$id          = Problem_Log::get_instance()->argument_id( $id, __METHOD__, 'id' );
+		$object_type = Problem_Log::get_instance()->argument_string( $object_type, __METHOD__, 'object_type' );
+		if ( null === $id || '' === $object_type ) {
+			return 0;
+		}
+
 		/**
 		 * Fires before caches related to an object are flushed.
 		 *
@@ -1243,6 +1335,11 @@ class Caching {
 	 */
 	public function delete_object_type_caches( $object_type, $delete = false ) {
 		global $wpdb;
+
+		$object_type = Problem_Log::get_instance()->argument_string( $object_type, __METHOD__, 'object_type' );
+		if ( '' === $object_type ) {
+			return 0;
+		}
 
 		/**
 		 * Fires before all non-single caches for an object type are flushed.

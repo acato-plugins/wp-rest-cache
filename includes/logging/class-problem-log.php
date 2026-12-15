@@ -78,6 +78,13 @@ class Problem_Log {
 	const RESULT_DEFAULT = 'default';
 
 	/**
+	 * Message code: the value can't be used, the call was skipped.
+	 *
+	 * @var string
+	 */
+	const RESULT_SKIPPED = 'skipped';
+
+	/**
 	 * The table name, without the database prefix.
 	 *
 	 * @var string
@@ -694,6 +701,89 @@ class Problem_Log {
 		}
 
 		return 'wpdb';
+	}
+
+	/**
+	 * Check an object ID passed to one of the plugin's public methods. WordPress passes some IDs as numeric strings
+	 * (e.g. a comment's ID), so those are accepted as they are.
+	 *
+	 * @param mixed  $value  The argument.
+	 * @param string $method The method (__METHOD__).
+	 * @param string $name   The argument's name, without the $.
+	 *
+	 * @return int|null The ID; null when the argument can't be an ID (logged): the method then does nothing.
+	 */
+	public function argument_id( $value, $method, $name ) {
+		if ( is_int( $value ) && $value >= 0 ) {
+			return $value;
+		}
+		if ( is_string( $value ) && ctype_digit( $value ) ) {
+			return (int) $value;
+		}
+
+		$this->record( self::SOURCE_ARGUMENT, self::describe_argument( $method, $name ), 'int', $value, self::RESULT_SKIPPED );
+
+		return null;
+	}
+
+	/**
+	 * Check a string passed to one of the plugin's public methods.
+	 *
+	 * @param mixed  $value  The argument.
+	 * @param string $method The method (__METHOD__).
+	 * @param string $name   The argument's name, without the $.
+	 *
+	 * @return string The string; a number is cast (logged); '' when the argument can't be a string (logged): the
+	 *                method then does nothing.
+	 */
+	public function argument_string( $value, $method, $name ) {
+		if ( is_string( $value ) ) {
+			return $value;
+		}
+		if ( is_int( $value ) || is_float( $value ) ) {
+			$this->record( self::SOURCE_ARGUMENT, self::describe_argument( $method, $name ), 'string', $value, self::RESULT_CAST );
+
+			return (string) $value;
+		}
+
+		$this->record( self::SOURCE_ARGUMENT, self::describe_argument( $method, $name ), 'string', $value, self::RESULT_SKIPPED );
+
+		return '';
+	}
+
+	/**
+	 * Check that an object was passed to one of the plugin's public methods (any object: other code may pass a
+	 * stdClass with the same properties).
+	 *
+	 * @param mixed  $value    The argument.
+	 * @param string $expected The expected type, as shown in the log (e.g. WP_Post).
+	 * @param string $method   The method (__METHOD__).
+	 * @param string $name     The argument's name, without the $.
+	 *
+	 * @return bool Whether the argument is an object; when not, it is logged and the method does nothing.
+	 */
+	public function argument_object( $value, $expected, $method, $name ) {
+		if ( is_object( $value ) ) {
+			return true;
+		}
+
+		$this->record( self::SOURCE_ARGUMENT, self::describe_argument( $method, $name ), $expected, $value, self::RESULT_SKIPPED );
+
+		return false;
+	}
+
+	/**
+	 * The location of an argument: `Class::method() $name`, without the namespace.
+	 *
+	 * @param string $method The method (__METHOD__).
+	 * @param string $name   The argument's name, without the $.
+	 *
+	 * @return string The location.
+	 */
+	private static function describe_argument( $method, $name ) {
+		$short = false !== strrpos( $method, '\\' ) ? substr( $method, strrpos( $method, '\\' ) + 1 ) : $method;
+
+		return $short . '() $' . $name;
 	}
 
 	/**
