@@ -9,6 +9,7 @@
  * @subpackage WP_Rest_Cache_Plugin/Admin/Partials
  */
 
+// phpcs:ignore WordPress.WP.Capabilities.Undetermined -- The settings capability (wp_rest_cache/settings_capability), 'administrator' by default.
 if ( ! current_user_can( \WP_Rest_Cache_Plugin\Admin\Admin::get_settings_capability() ) ) {
 	wp_die( esc_html__( 'You do not have permission to access this page.', 'wp-rest-cache' ) );
 }

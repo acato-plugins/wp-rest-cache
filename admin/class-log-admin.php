@@ -395,6 +395,7 @@ class Log_Admin {
 	 */
 	public function clear_log() {
 		check_admin_referer( self::CLEAR_ACTION );
+		// phpcs:ignore WordPress.WP.Capabilities.Undetermined -- The settings capability (wp_rest_cache/settings_capability), 'administrator' by default.
 		if ( ! current_user_can( self::get_capability() ) ) {
 			wp_die( esc_html__( 'You do not have permission to perform this action.', 'wp-rest-cache' ), 403 );
 		}
