@@ -46,9 +46,10 @@ class Test_Exit_Paths extends Caching_Test_Case {
 		$reflection = new ReflectionClass( $api );
 		$method     = $reflection->getMethod( 'rest_send_cors_headers' );
 		$method->setAccessible( true );
-		$result     = $method->invokeArgs( $api, [ 'payload' ] );
+		$headers    = [ 'X-Foo' => 'bar', 'Access-Control-Allow-Methods' => 'GET' ];
+		$result     = $method->invokeArgs( $api, [ $headers ] );
 
-		$this->assertSame( 'payload', $result, 'rest_send_cors_headers returns its input unchanged' );
+		$this->assertSame( $headers, $result, 'Without an Origin header the cached headers are returned unchanged' );
 	}
 
 	/**
@@ -63,9 +64,9 @@ class Test_Exit_Paths extends Caching_Test_Case {
 		$reflection = new ReflectionClass( $api );
 		$method     = $reflection->getMethod( 'rest_send_cors_headers' );
 		$method->setAccessible( true );
-		$result     = $method->invokeArgs( $api, [ 'payload' ] );
+		$result     = $method->invokeArgs( $api, [ [ 'X-Foo' => 'bar', 'access-control-allow-methods' => 'GET, PURGE' ] ] );
 
-		$this->assertSame( 'payload', $result );
+		$this->assert_cached_allow_methods_header_handled( $result );
 
 		unset( $_SERVER['HTTP_ORIGIN'] );
 	}
@@ -84,9 +85,9 @@ class Test_Exit_Paths extends Caching_Test_Case {
 		$reflection = new ReflectionClass( $api );
 		$method     = $reflection->getMethod( 'rest_send_cors_headers' );
 		$method->setAccessible( true );
-		$result     = $method->invokeArgs( $api, [ 'x' ] );
+		$result     = $method->invokeArgs( $api, [ [ 'X-Foo' => 'bar', 'access-control-allow-methods' => 'GET, PURGE' ] ] );
 
-		$this->assertSame( 'x', $result );
+		$this->assert_cached_allow_methods_header_handled( $result );
 
 		unset( $_SERVER['HTTP_ORIGIN'] );
 	}
@@ -201,4 +202,17 @@ class Test_Exit_Paths extends Caching_Test_Case {
 		}
 	}
 
+	/**
+	 * Since WordPress 7.2 the Access-Control-Allow-Methods header is sent from the CORS step, so it is taken out of the
+	 * cached headers. Before 7.2 the cached headers are returned unchanged.
+	 *
+	 * @param array<string,string> $result The cached headers returned by rest_send_cors_headers().
+	 */
+	private function assert_cached_allow_methods_header_handled( $result ) {
+		if ( is_wp_version_compatible( '7.2' ) ) {
+			$this->assertSame( [ 'X-Foo' => 'bar' ], $result );
+		} else {
+			$this->assertSame( [ 'X-Foo' => 'bar', 'access-control-allow-methods' => 'GET, PURGE' ], $result );
+		}
+	}
 }

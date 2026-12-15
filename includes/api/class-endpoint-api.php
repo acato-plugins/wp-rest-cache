@@ -25,6 +25,12 @@ use WP_Rest_Cache_Plugin\Includes\Util;
  */
 class Endpoint_Api {
 
+	/**
+	 * The methods in the Access-Control-Allow-Methods header WordPress core sends by default.
+	 *
+	 * @var string[]
+	 */
+	const DEFAULT_CORS_METHODS = [ 'OPTIONS', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE' ];
 
 	/**
 	 * The requested URI.
@@ -810,6 +816,7 @@ class Endpoint_Api {
 			$last_error = json_last_error();
 
 			if ( JSON_ERROR_NONE === $last_error ) {
+				$headers = $cache['headers'];
 
 				/**
 				 * Disable CORS headers.
@@ -821,10 +828,9 @@ class Endpoint_Api {
 				 * @param boolean $disable_cors_headers True if CORS headers should not be send.
 				 */
 				if ( false === apply_filters( 'wp_rest_cache/disable_cors_headers', false ) ) {
-					$this->rest_send_cors_headers( '' );
+					$headers = $this->rest_send_cors_headers( $headers );
 				}
 
-				$headers = $cache['headers'];
 				/**
 				 * Filter the cached headers prior to outputting them with the cached response.
 				 *
@@ -856,10 +862,11 @@ class Endpoint_Api {
 	/**
 	 * Sends Cross-Origin Resource Sharing headers with API requests.
 	 *
-	 * @param mixed $value Response data.
-	 * @return mixed Response data.
+	 * @param array<string,string> $headers The cached headers of the response.
+	 * @return array<string,string> The cached headers, without the Access-Control-Allow-Methods header once it has been
+	 *                              sent (or omitted) here.
 	 */
-	private function rest_send_cors_headers( $value ) {
+	private function rest_send_cors_headers( $headers ) {
 		$origin         = get_http_origin();
 		$request_method = isset( $_SERVER['REQUEST_METHOD'] ) ? filter_var( $_SERVER['REQUEST_METHOD'], FILTER_SANITIZE_FULL_SPECIAL_CHARS ) : 'GET';
 
@@ -869,14 +876,135 @@ class Endpoint_Api {
 				$origin = esc_url_raw( $origin );
 			}
 			header( 'Access-Control-Allow-Origin: ' . $origin );
-			header( 'Access-Control-Allow-Methods: OPTIONS, GET, POST, PUT, PATCH, DELETE' );
+			if ( function_exists( 'is_wp_version_compatible' ) && is_wp_version_compatible( '7.2' ) ) {
+				$headers = $this->send_cors_allowed_methods( $headers );
+			} else {
+				header( 'Access-Control-Allow-Methods: ' . implode( ', ', self::DEFAULT_CORS_METHODS ) );
+			}
 			header( 'Access-Control-Allow-Credentials: true' );
 			header( 'Vary: Origin', false );
 		} elseif ( ! headers_sent() && 'GET' === $request_method ) {
 			header( 'Vary: Origin' );
 		}
 
-		return $value;
+		return $headers;
+	}
+
+	/**
+	 * Send the Access-Control-Allow-Methods header the way WordPress 7.2+ does, and take the response's own header out
+	 * of the cached headers, so replaying them doesn't overwrite the result.
+	 *
+	 * @param array<string,string> $headers The cached headers of the response.
+	 * @return array<string,string> The cached headers, without the Access-Control-Allow-Methods header.
+	 */
+	private function send_cors_allowed_methods( $headers ) {
+		$allow_methods = $this->get_cors_allowed_methods( $headers );
+		if ( ! empty( $allow_methods ) ) {
+			header( 'Access-Control-Allow-Methods: ' . implode( ', ', $allow_methods ) );
+		}
+
+		foreach ( array_keys( $headers ) as $key ) {
+			if ( 'access-control-allow-methods' === strtolower( $key ) ) {
+				unset( $headers[ $key ] );
+			}
+		}
+
+		return $headers;
+	}
+
+	/**
+	 * Get the methods for the Access-Control-Allow-Methods header of a cached response, the way WordPress 7.2+ does.
+	 *
+	 * Since WordPress 7.2 core starts from the methods the response set itself (if any), runs them through the
+	 * `rest_allowed_cors_methods` filter and omits the header for an empty list.
+	 *
+	 * Note: a cached response is served by the WP REST Cache must-use plugin, while must-use plugins load. So only a
+	 * `rest_allowed_cors_methods` callback added before it runs is applied to a cached response: one in a must-use
+	 * plugin whose file name sorts before `wp-rest-cache.php`, or in wp-config.php.
+	 *
+	 * @param array<string,string> $headers The cached headers of the response.
+	 * @return string[] The methods, an empty array if the header should be omitted.
+	 */
+	private function get_cors_allowed_methods( $headers ) {
+		$allow_methods = [];
+		foreach ( $headers as $key => $value ) {
+			if ( 'access-control-allow-methods' === strtolower( $key ) ) {
+				$allow_methods = $this->parse_cors_methods( $value );
+			}
+		}
+		if ( empty( $allow_methods ) ) {
+			$allow_methods = self::DEFAULT_CORS_METHODS;
+		}
+
+		/** This filter is documented in wp-includes/rest-api.php */
+		$filtered = apply_filters( 'rest_allowed_cors_methods', $allow_methods, $this->get_cors_request() ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Core filter.
+
+		// Like core, ignore a filter result that is neither an array nor a string.
+		if ( is_array( $filtered ) || is_string( $filtered ) ) {
+			$allow_methods = $this->parse_cors_methods( $filtered );
+		}
+
+		return $allow_methods;
+	}
+
+	/**
+	 * Get a request to pass to the `rest_allowed_cors_methods` filter for a cached response. Core passes the
+	 * WP_REST_Request it is serving, so callbacks may require one. This one has the headers, method and route of the
+	 * current request, but no parameters.
+	 *
+	 * @return \WP_REST_Request The request.
+	 */
+	private function get_cors_request() {
+		$request = $this->request instanceof \WP_REST_Request ? clone $this->request : new \WP_REST_Request();
+		$method  = $this->get_effective_request_method();
+		$request->set_method( '' !== $method ? $method : 'GET' );
+		$request->set_route( $this->get_rest_route() );
+
+		return $request;
+	}
+
+	/**
+	 * Get the REST route of the current request, from the `rest_route` parameter or from the path after the REST prefix.
+	 *
+	 * @return string The route, like /wp/v2/posts.
+	 */
+	private function get_rest_route() {
+		$route = '';
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only.
+		if ( isset( $_GET['rest_route'] ) && is_string( $_GET['rest_route'] ) ) {
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only.
+			$route = sanitize_text_field( wp_unslash( $_GET['rest_route'] ) );
+		} else {
+			$rest_prefix = sprintf( '/%s/', get_option( 'wp_rest_cache_rest_prefix', 'wp-json' ) );
+			$path        = (string) wp_parse_url( (string) $this->request_uri, PHP_URL_PATH );
+			$position    = strpos( $path, $rest_prefix );
+			if ( false !== $position ) {
+				// Keep the slash the route starts with, and decode it as core does.
+				$route = rawurldecode( substr( $path, $position + strlen( $rest_prefix ) - 1 ) );
+			}
+		}
+		$route = untrailingslashit( $route );
+
+		return '' !== $route ? $route : '/';
+	}
+
+	/**
+	 * Parse a list of HTTP methods, keeping only valid method tokens (RFC 9110, section 9.1), as core does.
+	 *
+	 * @param mixed $methods An array of methods, or a comma-separated string.
+	 * @return string[] The valid methods.
+	 */
+	private function parse_cors_methods( $methods ) {
+		if ( is_array( $methods ) ) {
+			// Join the entries so each one is split like a string value, as in array( 'GET, POST' ).
+			$methods = implode( ',', array_filter( $methods, 'is_string' ) );
+		} elseif ( ! is_string( $methods ) ) {
+			return [];
+		}
+
+		$methods = preg_grep( '/^[!#$%&\'*+.^_`|~0-9A-Za-z-]+$/D', array_unique( wp_parse_list( $methods ) ) );
+
+		return is_array( $methods ) ? array_values( $methods ) : [];
 	}
 
 	/**

@@ -2,7 +2,7 @@
 Contributors: acato, rockfire, yoeridekker
 Tags: cache, wp-rest-api, api, rest, rest cache
 Requires at least: 4.7
-Tested up to: 7.0
+Tested up to: 7.2
 Requires PHP: 7.0
 Stable tag: 2026.4.5
 License: GPLv3
@@ -184,6 +184,10 @@ Yes you can! Use the `wp wp-rest-cache flush` command to flush caches. Type `wp 
 = Is Redis Object Cache supported? =
 
 We are using the WordPress transient API, so as long as you are using a Redis Object Cache plugin which enables Redis caching through the transients API it is supported.
+
+= Does the `rest_allowed_cors_methods` filter work for cached responses? =
+
+Yes, on WordPress 7.2 and newer, but only for callbacks that are added before the cached response is served. Cached responses are served by the WP REST Cache must-use plugin while the must-use plugins load, so add your callback in wp-config.php or in a must-use plugin whose file name sorts before `wp-rest-cache.php` (e.g. `aa-cors-methods.php`). A callback added in a later must-use plugin, a regular plugin or a theme is only applied to uncached responses. The filter gets a `WP_REST_Request` with the headers, method and route of the current request, but without its parameters.
 
 = How can I report security bugs? =
 
