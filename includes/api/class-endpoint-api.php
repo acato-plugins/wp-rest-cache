@@ -485,7 +485,7 @@ class Endpoint_Api {
 	public function save_cache( $result, $server = null, $request = null ) {
 		// The cache was looked up from the Must-Use plugin, before regular plugins and the theme were loaded. Check again
 		// now that every filter has been added, and never store a cache under a key that the lookup didn't use.
-		if ( ! $this->cache_key_is_consistent() || ( $this->request instanceof \WP_REST_Request && $this->skip_caching( false ) ) ) {
+		if ( ! $this->may_still_be_cached() ) {
 			return $result;
 		}
 
@@ -602,6 +602,33 @@ class Endpoint_Api {
 		);
 
 		return false;
+	}
+
+	/**
+	 * Check the cache key and the skip filters again before a response is saved. Callbacks of regular plugins and the
+	 * theme run here for the first time in the request: when one of them throws, the response is sent without being
+	 * cached, instead of the request ending in a fatal error.
+	 *
+	 * @return bool True if the response may be cached.
+	 */
+	private function may_still_be_cached() {
+		try {
+			return $this->cache_key_is_consistent() && ! ( $this->request instanceof \WP_REST_Request && $this->skip_caching( false ) );
+		} catch ( \Throwable $e ) {
+			wp_trigger_error(
+				__METHOD__,
+				sprintf(
+					/* translators: 1: the error message, 2: file, 3: line. */
+					esc_html__( 'A callback on a WP REST Cache filter failed, so this response is not cached: %1$s in %2$s on line %3$d.', 'wp-rest-cache' ),
+					esc_html( $e->getMessage() ),
+					esc_html( $e->getFile() ),
+					(int) $e->getLine()
+				),
+				E_USER_WARNING
+			);
+
+			return false;
+		}
 	}
 
 	/**
