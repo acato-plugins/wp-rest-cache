@@ -639,13 +639,8 @@ class Admin {
 	 *
 	 * @return void
 	 */
-	public function regenerate_updated( $old_value, $value ) {
-		if ( '1' === $value ) {
-			$wp_rest_cache_regenerate_interval = Caching::get_instance()->get_regenerate_interval();
-			wp_schedule_event( time(), $wp_rest_cache_regenerate_interval, 'wp_rest_cache_regenerate_cron' );
-		} else {
-			wp_clear_scheduled_hook( 'wp_rest_cache_regenerate_cron' );
-		}
+	public function regenerate_updated( $old_value, $value ) { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter -- Hook callback signature.
+		Caching::get_instance()->schedule_regenerate_cron();
 	}
 
 	/**
@@ -656,11 +651,8 @@ class Admin {
 	 *
 	 * @return void
 	 */
-	public function regenerate_interval_updated( $old_value, $value ) {
-		if ( Caching::get_instance()->should_regenerate() ) {
-			wp_clear_scheduled_hook( 'wp_rest_cache_regenerate_cron' );
-			wp_schedule_event( time(), $value, 'wp_rest_cache_regenerate_cron' );
-		}
+	public function regenerate_interval_updated( $old_value, $value ) { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter -- Hook callback signature.
+		Caching::get_instance()->schedule_regenerate_cron();
 	}
 
 	/**
@@ -680,7 +672,10 @@ class Admin {
 		// phpcs:enable WordPress.Security.NonceVerification.Recommended
 
 		$caching = Caching::get_instance();
-		$caching->delete_all_caches( $delete_caches, ! empty( $cache_filter ) ? $cache_filter : false );
+		$result  = $caching->delete_all_caches( $delete_caches, ! empty( $cache_filter ) ? $cache_filter : false );
+		if ( false === $result ) {
+			wp_send_json_error( __( 'The caches could not be cleared because of a database error.', 'wp-rest-cache' ), 500 );
+		}
 
 		// `percentage` is deprecated: we delete all caches at once now, so the progress bar should be removed.
 		wp_send_json( [ 'percentage' => 100 ] );

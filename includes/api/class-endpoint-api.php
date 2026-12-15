@@ -83,7 +83,7 @@ class Endpoint_Api {
 	 * The request object for the current request.
 	 *
 	 * @access private
-	 * @var    \WP_REST_Request $request The request object.
+	 * @var    \WP_REST_Request|null $request The request object, null until a request is being served.
 	 */
 	private $request;
 
@@ -540,11 +540,9 @@ class Endpoint_Api {
 		// No filter_input, see https://stackoverflow.com/questions/25232975/php-filter-inputinput-server-request-method-returns-null/36205923.
 		$request_method = isset( $_SERVER['REQUEST_METHOD'] ) ? filter_var( $_SERVER['REQUEST_METHOD'], FILTER_SANITIZE_FULL_SPECIAL_CHARS ) : 'GET';
 
-		// Force result to be valid JSON.
-		$result = json_decode( wp_json_encode( $result ) );
-
+		// Cache a copy forced to valid JSON, but pass the original result on to later callbacks unchanged.
 		$data = array(
-			'data'    => $result,
+			'data'    => json_decode( wp_json_encode( $result ) ),
 			'headers' => $this->response_headers,
 		);
 		// A response without a type (e.g. limited with `_fields`) gets the object type of the route, so it is still flushed.

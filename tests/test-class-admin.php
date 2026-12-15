@@ -231,6 +231,8 @@ class Test_Admin extends Caching_Test_Case {
 
 	public function test_regenerate_updated_schedules_cron_when_value_is_one() {
 		update_option( 'wp_rest_cache_regenerate_interval', 'hourly' );
+		// The callback runs on update_option_wp_rest_cache_regenerate, after the new value has been saved.
+		update_option( 'wp_rest_cache_regenerate', '1' );
 
 		$this->admin->regenerate_updated( '0', '1' );
 

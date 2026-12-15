@@ -187,10 +187,21 @@ class Plugin {
 		add_action( 'wp_insert_comment', [ $caching, 'delete_comment_type_related_caches' ], 999 );
 		add_action( 'comment_post', [ $caching, 'delete_comment_type_related_caches' ], 999 );
 		add_action( 'updated_comment_meta', [ $caching, 'updated_comment_meta' ], 10, 4 );
+		add_action( 'transition_comment_status', [ $caching, 'transition_comment_status' ], 10, 3 );
+
+		// Adding or deleting meta flushes the same caches as updating it.
+		add_action( 'added_post_meta', [ $caching, 'updated_post_meta' ], 10, 4 );
+		add_action( 'added_term_meta', [ $caching, 'updated_term_meta' ], 10, 4 );
+		add_action( 'added_user_meta', [ $caching, 'updated_user_meta' ], 10, 4 );
+		add_action( 'added_comment_meta', [ $caching, 'updated_comment_meta' ], 10, 4 );
+		foreach ( [ 'post', 'term', 'user', 'comment' ] as $meta_type ) {
+			add_action( "deleted_{$meta_type}_meta", [ $caching, 'deleted_meta' ], 10, 4 );
+		}
 
 		add_action( 'wp_rest_cache_regenerate_cron', [ $caching, 'regenerate_expired_caches' ] );
 		add_action( 'wp_rest_cache_cleanup_deleted_caches', [ $caching, 'cleanup_deleted_caches' ] );
 		add_action( 'init', [ $caching, 'schedule_purge_stale_caches' ] );
+		add_action( 'init', [ $caching, 'schedule_regenerate_cron' ] );
 		add_action( 'wp_rest_cache_purge_stale_caches', [ $caching, 'purge_stale_caches' ] );
 	}
 

@@ -320,6 +320,32 @@ class Test_Endpoint_Api extends Caching_Test_Case {
 		$this->assertSame( 'endpoint', $row['cache_type'] );
 	}
 
+	public function test_save_cache_caches_a_scalar_response_without_a_fatal() {
+		$api = new Endpoint_Api();
+		$this->arrange_request( $api, '/wp-json/test/v1/status', 'GET' );
+
+		$returned = $api->save_cache( 'ok' );
+
+		$this->assertSame( 'ok', $returned );
+		$this->assertSame( 1, $this->count_cache_rows() );
+		global $wpdb;
+		$row = $wpdb->get_row( "SELECT object_type, is_single FROM `{$wpdb->prefix}wrc_caches`", ARRAY_A );
+		$this->assertSame( 'unknown', $row['object_type'] );
+		$this->assertSame( '0', $row['is_single'] );
+	}
+
+	public function test_save_cache_returns_the_original_result_to_later_callbacks() {
+		$result = [ 'id' => 1, 'title' => [ 'rendered' => 'hello' ] ];
+
+		$api = new Endpoint_Api();
+		$this->arrange_request( $api, '/wp-json/wp/v2/posts/1', 'GET' );
+
+		$returned = $api->save_cache( $result );
+
+		$this->assertSame( $result, $returned, 'Later rest_pre_echo_response callbacks must still get an array' );
+		$this->assertSame( 1, $this->count_cache_rows() );
+	}
+
 	public function test_save_cache_skips_empty_result_set_by_default() {
 		// Default `wp_rest_cache/skip_empty_result_set` is true — empty bodies aren't cached.
 		$api = new Endpoint_Api();

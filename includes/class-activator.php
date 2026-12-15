@@ -95,6 +95,8 @@ class Activator {
 	 *
 	 * Used by the admin_init drift check to detect both first-run installs and version bumps.
 	 *
+	 * @phpstan-impure The answer changes once the mu-plugin has been (re-)installed.
+	 *
 	 * @return bool True when the mu-plugin needs to be (re-)installed.
 	 */
 	public static function mu_plugin_needs_install() {
@@ -137,6 +139,12 @@ class Activator {
 				$contents,
 				1
 			);
+		}
+
+		// The plugin can be installed in a folder with another name: point the mu-plugin to where it actually is.
+		$basename = plugin_basename( plugin_dir_path( __DIR__ ) . 'wp-rest-cache.php' );
+		if ( 'wp-rest-cache/wp-rest-cache.php' !== $basename && preg_match( '#^[^/\\\\]+/wp-rest-cache\.php$#', $basename ) ) {
+			$contents = str_replace( 'wp-rest-cache/wp-rest-cache.php', $basename, $contents );
 		}
 
 		return $contents;
