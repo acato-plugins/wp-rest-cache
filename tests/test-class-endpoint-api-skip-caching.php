@@ -163,6 +163,52 @@ class Test_Endpoint_Api_Skip_Caching extends Caching_Test_Case {
 
 	// ---------- Allowed / disallowed endpoint matching ----------
 
+	public function test_allowed_endpoint_matches_its_sub_routes() {
+		$this->enable_endpoint( 'wp/v2', 'posts' );
+
+		$this->assertFalse( $this->arrange( '/wp-json/wp/v2/posts/12' )->skip_caching() );
+		$this->assertFalse( $this->arrange( '/wp-json/wp/v2/posts?per_page=5' )->skip_caching() );
+	}
+
+	public function test_allowed_endpoint_does_not_match_a_route_that_only_starts_with_it() {
+		$this->enable_endpoint( 'wp/v2', 'posts' );
+
+		$this->assertTrue( $this->arrange( '/wp-json/wp/v2/posts-private' )->skip_caching() );
+	}
+
+	public function test_allowed_endpoint_in_another_parameter_does_not_match() {
+		$this->enable_endpoint( 'wp/v2', 'posts' );
+
+		$this->assertTrue( $this->arrange( '/?rest_route=%2Fother%2Fv1%2Fdata&xrest_route=%2Fwp%2Fv2%2Fposts' )->skip_caching() );
+		$this->assertTrue( $this->arrange( '/wp-json/other/v1/data?a=%2Fwp-json%2Fwp%2Fv2%2Fposts' )->skip_caching() );
+	}
+
+	public function test_allowed_endpoint_in_a_later_path_segment_does_not_match() {
+		$this->enable_endpoint( 'wp/v2', 'posts' );
+
+		$this->assertTrue( $this->arrange( '/wp-json/other/v1/wp/v2/posts' )->skip_caching() );
+	}
+
+	public function test_allowed_endpoint_matches_in_a_subdirectory_install() {
+		$this->enable_endpoint( 'wp/v2', 'posts' );
+
+		$this->assertFalse( $this->arrange( '/blog/wp-json/wp/v2/posts' )->skip_caching() );
+	}
+
+	public function test_allowed_endpoint_as_regular_expression_is_anchored() {
+		$this->enable_endpoint( 'wp/v2', 'posts/\d+' );
+
+		$this->assertFalse( $this->arrange( '/wp-json/wp/v2/posts/12' )->skip_caching() );
+		$this->assertTrue( $this->arrange( '/wp-json/wp/v2/posts/12abc' )->skip_caching() );
+	}
+
+	public function test_disallowed_endpoint_in_the_rest_route_parameter_is_matched() {
+		update_option( 'wp_rest_cache_allowed_endpoints', [ 'wp/v2' => [ 'posts', 'users' ] ] );
+		update_option( 'wp_rest_cache_disallowed_endpoints', [ 'wp/v2' => [ 'users' ] ] );
+
+		$this->assertTrue( $this->arrange( '/?rest_route=%2Fwp%2Fv2%2Fusers%2F1' )->skip_caching() );
+	}
+
 	public function test_no_configured_allowed_endpoints_skips_caching() {
 		// Fresh install: allowed_endpoints is empty → nothing is cacheable.
 		update_option( 'wp_rest_cache_allowed_endpoints', [] );

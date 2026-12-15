@@ -57,6 +57,14 @@ class Endpoint_Api {
 	private $cache_key;
 
 	/**
+	 * The cache key before the `wp_rest_cache/cache_key` filter, and the other arguments passed to that filter.
+	 *
+	 * @access private
+	 * @var    array<int,mixed> $cache_key_filter_args The filter arguments.
+	 */
+	private $cache_key_filter_args = [];
+
+	/**
 	 * The response headers that need to be send with the cached call.
 	 *
 	 * @access private
@@ -210,11 +218,11 @@ class Endpoint_Api {
 			}
 		}
 
-		$rest_prefix               = sprintf( '/%s/', get_option( 'wp_rest_cache_rest_prefix', 'wp-json' ) );
 		$cacheable_request_headers = get_option( 'wp_rest_cache_cacheable_request_headers', [] );
-		if ( count( $cacheable_request_headers ) ) {
+		$route                     = $this->get_requested_route();
+		if ( null !== $route && is_array( $cacheable_request_headers ) && count( $cacheable_request_headers ) ) {
 			foreach ( $cacheable_request_headers as $endpoint => $cacheable_headers ) {
-				if ( false === strpos( $this->request_uri, $rest_prefix . $endpoint ) ) {
+				if ( ! $this->route_matches( $route, (string) $endpoint, false ) ) {
 					continue;
 				}
 
@@ -292,7 +300,8 @@ class Endpoint_Api {
 			$body_hash = md5( $this->get_request_body() . wp_json_encode( $_POST ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- only used for the cache key.
 		}
 
-		$this->cache_key = md5( $this->request_uri . wp_json_encode( $this->request_headers ) . $request_method . $session_hash . $body_hash );
+		$this->cache_key             = md5( $this->request_uri . wp_json_encode( $this->request_headers ) . $request_method . $session_hash . $body_hash );
+		$this->cache_key_filter_args = [ $this->cache_key, $this->request_uri, $this->request_headers, $request_method ];
 
 		/**
 		 * Filter the generated cache key.
@@ -473,6 +482,12 @@ class Endpoint_Api {
 	 * @return array<string,mixed> Response data to send to the client.
 	 */
 	public function save_cache( $result, $server = null, $request = null ) {
+		// The cache was looked up from the Must-Use plugin, before regular plugins and the theme were loaded. Check again
+		// now that every filter has been added, and never store a cache under a key that the lookup didn't use.
+		if ( ! $this->cache_key_is_consistent() || ( $this->request instanceof \WP_REST_Request && $this->skip_caching( false ) ) ) {
+			return $result;
+		}
+
 		// Never cache a response that was generated for a different method than the one in the cache key.
 		if ( $request instanceof \WP_REST_Request && strtoupper( $request->get_method() ) !== $this->get_server_request_method() ) {
 			return $result;
@@ -562,6 +577,35 @@ class Endpoint_Api {
 	}
 
 	/**
+	 * Check whether the `wp_rest_cache/cache_key` filter still returns the key the cache was looked up with.
+	 *
+	 * A callback added after the Must-Use plugin ran (in a regular plugin or the theme) didn't change the key of the
+	 * lookup. Storing the response under the key without that callback could serve it to requests the callback means
+	 * to keep apart (e.g. other users), so it isn't cached at all.
+	 *
+	 * @return bool True if the key is unchanged.
+	 */
+	private function cache_key_is_consistent() {
+		if ( empty( $this->cache_key_filter_args ) ) {
+			return true;
+		}
+
+		/** This filter is documented in includes/api/class-endpoint-api.php::build_cache_key(). */
+		$cache_key = apply_filters( 'wp_rest_cache/cache_key', ...$this->cache_key_filter_args );
+		if ( $cache_key === $this->cache_key ) {
+			return true;
+		}
+
+		_doing_it_wrong(
+			'wp_rest_cache/cache_key',
+			esc_html__( 'The cache key filter must be added in a Must-Use plugin, because cached responses are served before regular plugins and the theme are loaded. Responses are not cached until it is.', 'wp-rest-cache' ),
+			'2026.4.6'
+		);
+
+		return false;
+	}
+
+	/**
 	 * Check if all parameters in the cache key were received by the REST request.
 	 *
 	 * @param \WP_REST_Request $request The REST request used to generate the response.
@@ -611,11 +655,12 @@ class Endpoint_Api {
 	/**
 	 * Check if caching should be skipped.
 	 *
+	 * @param bool $record_skips Whether to count a skip because of credentials (for the admin notice). False when the
+	 *                           check is repeated for the same request.
+	 *
 	 * @return bool True if no caching should be applied, false if caching can be applied.
 	 */
-	public function skip_caching() {
-		$use_parameter = false;
-
+	public function skip_caching( $record_skips = true ) {
 		/**
 		 * Allow for programmatically disabling of caching.
 		 *
@@ -715,73 +760,106 @@ class Endpoint_Api {
 		}
 
 		// Make sure we only apply to allowed api calls.
-		$rest_prefix = sprintf( '/%s/', get_option( 'wp_rest_cache_rest_prefix', 'wp-json' ) );
-		if ( strpos( $this->request_uri, $rest_prefix ) === false ) {
-			if ( strpos( $this->request_uri, 'rest_route=' ) !== false ) {
-				$rest_prefix   = 'rest_route=';
-				$use_parameter = true;
-			} else {
-				return true;
-			}
-		}
-
-		$allowed_endpoints = get_option( 'wp_rest_cache_allowed_endpoints', [] );
-
-		$allowed_endpoint = false;
-		foreach ( $allowed_endpoints as $namespace => $endpoints ) {
-			foreach ( $endpoints as $endpoint ) {
-				$endpoint_uri = $rest_prefix . $namespace . '/' . $endpoint;
-				$needle       = $endpoint_uri;
-				if ( $use_parameter ) {
-					$needle = $rest_prefix . rawurlencode( '/' . $namespace . '/' . $endpoint );
-				}
-				if ( strpos( $this->request_uri, $needle ) !== false ) {
-					$allowed_endpoint = true;
-					break 2;
-				}
-
-				// Regex fallback: treat the (unencoded) endpoint URI as a pattern.
-				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- incorrect pattern ignored, it will simply not match.
-				if ( @preg_match( '#' . $endpoint_uri . '#', $this->request_uri ) === 1 ) {
-					$allowed_endpoint = true;
-					break 2;
-				}
-			}
-		}
-
-		if ( ! $allowed_endpoint ) {
+		$route = $this->get_requested_route();
+		if ( null === $route ) {
 			return true;
 		}
 
-		$disallowed_endpoints = get_option( 'wp_rest_cache_disallowed_endpoints', [] );
+		if ( ! $this->route_matches_endpoints( $route, get_option( 'wp_rest_cache_allowed_endpoints', [] ) ) ) {
+			return true;
+		}
 
-		foreach ( $disallowed_endpoints as $namespace => $endpoints ) {
-			foreach ( $endpoints as $endpoint ) {
-				$endpoint_uri = $rest_prefix . $namespace . '/' . $endpoint;
-				$needle       = $endpoint_uri;
-				if ( $use_parameter ) {
-					$needle = $rest_prefix . rawurlencode( '/' . $namespace . '/' . $endpoint );
-				}
-				if ( strpos( $this->request_uri, $needle ) !== false ) {
-					return true;
-				}
-
-				// Regex fallback: treat the (unencoded) endpoint URI as a pattern.
-				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- incorrect pattern ignored, it will simply not match.
-				if ( @preg_match( '#' . $endpoint_uri . '#', $this->request_uri ) === 1 ) {
-					return true;
-				}
-			}
+		if ( $this->route_matches_endpoints( $route, get_option( 'wp_rest_cache_disallowed_endpoints', [] ) ) ) {
+			return true;
 		}
 
 		if ( $skip_for_credentials ) {
-			Credential_Skips::get_instance()->record( Credential_Skips::REASON_AUTHORIZATION );
+			if ( $record_skips ) {
+				Credential_Skips::get_instance()->record( Credential_Skips::REASON_AUTHORIZATION );
+			}
 
 			return true;
 		}
 
 		// We dont skip.
 		return false;
+	}
+
+	/**
+	 * Get the REST route of the requested URI, from the path after the REST prefix or from the `rest_route` parameter.
+	 *
+	 * Only the path is searched for the REST prefix, and only the `rest_route` parameter itself is used, so neither can
+	 * be matched inside another parameter.
+	 *
+	 * @return string|null The route without leading or trailing slash (like wp/v2/posts/1), or null if this isn't a
+	 *                     REST request.
+	 */
+	private function get_requested_route() {
+		$request_uri = (string) $this->request_uri;
+		$rest_prefix = sprintf( '/%s/', get_option( 'wp_rest_cache_rest_prefix', 'wp-json' ) );
+		$path        = (string) wp_parse_url( $request_uri, PHP_URL_PATH );
+		$position    = strpos( $path, $rest_prefix );
+		if ( false !== $position ) {
+			return trim( substr( $path, $position + strlen( $rest_prefix ) ), '/' );
+		}
+
+		$query = (string) wp_parse_url( $request_uri, PHP_URL_QUERY );
+		if ( '' !== $query ) {
+			parse_str( $query, $params );
+			if ( isset( $params['rest_route'] ) && is_string( $params['rest_route'] ) ) {
+				return trim( $params['rest_route'], '/' );
+			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * Check whether a route matches any of a list of endpoints.
+	 *
+	 * @param string $route     The route, like wp/v2/posts/1.
+	 * @param mixed  $endpoints The endpoints per namespace, like [ 'wp/v2' => [ 'posts', 'pages' ] ].
+	 *
+	 * @return bool True if the route matches one of the endpoints.
+	 */
+	private function route_matches_endpoints( $route, $endpoints ) {
+		if ( ! is_array( $endpoints ) ) {
+			return false;
+		}
+
+		foreach ( $endpoints as $namespace => $namespace_endpoints ) {
+			foreach ( (array) $namespace_endpoints as $endpoint ) {
+				if ( $this->route_matches( $route, $namespace . '/' . $endpoint ) ) {
+					return true;
+				}
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Check whether a route is an endpoint, or a sub route of it (like wp/v2/posts/1 for wp/v2/posts).
+	 *
+	 * @param string $route      The route, like wp/v2/posts/1.
+	 * @param string $endpoint   The endpoint, like wp/v2/posts.
+	 * @param bool   $allow_regex Whether the endpoint may also be a regular expression, matched from the start of the
+	 *                            route up to a slash or the end of the route.
+	 *
+	 * @return bool True if the route matches the endpoint.
+	 */
+	private function route_matches( $route, $endpoint, $allow_regex = true ) {
+		$endpoint = trim( $endpoint, '/' );
+		if ( '' === $endpoint ) {
+			return false;
+		}
+
+		if ( $route === $endpoint || str_starts_with( $route, $endpoint . '/' ) ) {
+			return true;
+		}
+
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- incorrect pattern ignored, it will simply not match.
+		return $allow_regex && @preg_match( '#^(?:' . $endpoint . ')(?:/|$)#', $route ) === 1;
 	}
 
 	/**

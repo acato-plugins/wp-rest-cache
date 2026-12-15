@@ -167,6 +167,8 @@ Please note: the header value (e.g. the Basic auth credentials) is then stored i
 
 For responses generated for a logged-in user, use the filter `wp_rest_cache/cache_authenticated_response` to allow caching, but only when the responses are the same for every user or the cache key is made user specific (e.g. with the filter `wp_rest_cache/cache_key`).
 
+Please note: cached responses are served by a Must-Use plugin, before regular plugins and your theme are loaded. Filters that change the cache key or decide whether a request is cached (`wp_rest_cache/cache_key`, `wp_rest_cache/skip_caching`, `wp_rest_cache/skip_nonce_caching`, `wp_rest_cache/allow_skip_cache` and `wp_rest_cache/skip_get_request_with_body`) must therefore be added in a Must-Use plugin. If the cache key filter is added in a regular plugin or theme, responses are not cached.
+
 = Can I change which users can change the settings and flush caches? =
 
 Yes you can! Use the hook `wp_rest_cache/settings_capability` like this:

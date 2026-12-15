@@ -288,6 +288,51 @@ class Test_Endpoint_Api extends Caching_Test_Case {
 
 	// ---------- save_cache ----------
 
+	public function test_save_cache_does_not_persist_when_the_cache_key_filter_was_added_after_the_lookup() {
+		$api = new Endpoint_Api();
+		$this->arrange_request( $api, '/wp-json/wp/v2/posts', 'GET' );
+		$key = $this->get_private_property( $api, 'cache_key' );
+		$this->set_private_property( $api, 'cache_key_filter_args', [ $key, '/wp-json/wp/v2/posts', [], '' ] );
+		$this->setExpectedIncorrectUsage( 'wp_rest_cache/cache_key' );
+
+		// A callback added by a regular plugin or the theme, after the Must-Use plugin looked up the cache.
+		add_filter(
+			'wp_rest_cache/cache_key',
+			function ( $cache_key ) {
+				return md5( $cache_key . 'user-42' );
+			}
+		);
+
+		$api->save_cache( [ 'id' => 1 ] );
+
+		$this->assertSame( 0, $this->count_cache_rows() );
+	}
+
+	public function test_save_cache_persists_when_the_cache_key_filter_returns_the_same_key() {
+		$api = new Endpoint_Api();
+		$this->arrange_request( $api, '/wp-json/wp/v2/posts', 'GET' );
+		$key = $this->get_private_property( $api, 'cache_key' );
+		$this->set_private_property( $api, 'cache_key_filter_args', [ $key, '/wp-json/wp/v2/posts', [], '' ] );
+
+		$api->save_cache( [ 'id' => 1 ] );
+
+		$this->assertSame( 1, $this->count_cache_rows() );
+	}
+
+	public function test_save_cache_does_not_persist_when_skip_caching_was_added_after_the_lookup() {
+		update_option( 'wp_rest_cache_allowed_endpoints', [ 'wp/v2' => [ 'posts' ] ] );
+		$api = new Endpoint_Api();
+		$this->arrange_request( $api, '/wp-json/wp/v2/posts', 'GET' );
+		$this->set_private_property( $api, 'request', new \WP_REST_Request() );
+		$this->set_private_property( $api, 'request_body', '' );
+
+		add_filter( 'wp_rest_cache/skip_caching', '__return_true' );
+
+		$api->save_cache( [ 'id' => 1 ] );
+
+		$this->assertSame( 0, $this->count_cache_rows() );
+	}
+
 	public function test_save_cache_does_not_persist_when_data_status_is_not_200() {
 		// `data.status` is what WP REST sets when the handler returns a WP_Error.
 		$result = [ 'data' => [ 'status' => 404 ] ];

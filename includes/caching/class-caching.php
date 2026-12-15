@@ -37,6 +37,22 @@ class Caching {
 	const UPGRADE_LOCK_OPTION = 'wp_rest_cache_upgrade_lock';
 
 	/**
+	 * The last version that flushes all caches on upgrade, because caches of earlier versions could contain responses
+	 * that should never have been served to all visitors.
+	 *
+	 * @var string
+	 */
+	const SECURITY_FLUSH_VERSION = '2026.4.5';
+
+	/**
+	 * The option that stores the SECURITY_FLUSH_VERSION once its flush has run, so a retried upgrade doesn't flush
+	 * all caches again.
+	 *
+	 * @var string
+	 */
+	const SECURITY_FLUSH_OPTION = 'wp_rest_cache_security_flush_version';
+
+	/**
 	 * After how many seconds the database upgrade lock is considered stale.
 	 *
 	 * @var int UPGRADE_LOCK_TIMEOUT
@@ -2295,6 +2311,9 @@ class Caching {
 	private function run_database_upgrade( $version ) {
 		global $wpdb;
 
+		// Flush first: it only needs the caches table, and must not wait for a later step that might keep failing.
+		$flushed = $this->security_flush( $version );
+
 		if ( version_compare( '2026.1.0', $version, '>' ) ) {
 			$this->upgrade_2026_1_0();
 		}
@@ -2367,14 +2386,36 @@ class Caching {
 			$this->upgrade_2019_4_0();
 		}
 
-		// Each of these flushes all caches, which returns false on a database error or when the lock was lost.
-		if ( $version && version_compare( '2026.4.0', $version, '>' ) ) {
-			return false !== $this->upgrade_2026_4_0();
-		} elseif ( $version && version_compare( '2026.4.3', $version, '>' ) ) {
-			return false !== $this->upgrade_2026_4_3();
-		} elseif ( $version && version_compare( '2026.4.5', $version, '>' ) ) {
-			return false !== $this->upgrade_2026_4_5();
+		// A failed flush fails the upgrade, so it is retried with the rest of it.
+		return $flushed;
+	}
+
+	/**
+	 * Delete all caches when upgrading from a version before SECURITY_FLUSH_VERSION, once.
+	 *
+	 * Caches created before 2026.4.0 could contain responses generated for authenticated users (e.g. through
+	 * Application Passwords), before 2026.4.3 responses generated for a request body or method override sent by a
+	 * visitor, and before 2026.4.5 responses generated for a query string that differs from the one in the cache key.
+	 * All of these were served to all visitors.
+	 *
+	 * @param string|false $version The database version before the upgrade, false on a fresh install.
+	 *
+	 * @return bool True if no flush is needed or it succeeded, false on a database error or when the lock was lost.
+	 */
+	private function security_flush( $version ) {
+		if ( ! $version || version_compare( (string) $version, self::SECURITY_FLUSH_VERSION, '>=' ) ) {
+			return true;
 		}
+
+		if ( version_compare( (string) get_option( self::SECURITY_FLUSH_OPTION, '0' ), self::SECURITY_FLUSH_VERSION, '>=' ) ) {
+			return true;
+		}
+
+		if ( false === $this->delete_all_caches( true ) ) {
+			return false;
+		}
+
+		update_option( self::SECURITY_FLUSH_OPTION, self::SECURITY_FLUSH_VERSION, false );
 
 		return true;
 	}
@@ -2491,48 +2532,23 @@ class Caching {
 	}
 
 	/**
-	 * Delete all caches, as caches created before this version could contain responses generated for authenticated
-	 * users (e.g. through Application Passwords), which were served to all visitors.
-	 *
-	 * @return int|false The number of flushed caches, or false on a database error or when the upgrade lock was lost.
-	 */
-	private function upgrade_2026_4_0() {
-		return $this->delete_all_caches( true );
-	}
-
-	/**
-	 * Delete all caches, as caches created before this version could contain responses generated for a request body
-	 * or method override sent by a visitor, which were served to all visitors.
-	 *
-	 * @return int|false The number of flushed caches, or false on a database error or when the upgrade lock was lost.
-	 */
-	private function upgrade_2026_4_3() {
-		return $this->delete_all_caches( true );
-	}
-
-	/**
-	 * Delete all caches, as caches created before this version could contain responses generated for a query string
-	 * that differs from the one in the cache key, which were served to all visitors.
-	 *
-	 * @return int|false The number of flushed caches, or false on a database error or when the upgrade lock was lost.
-	 */
-	private function upgrade_2026_4_5() {
-		return $this->delete_all_caches( true );
-	}
-
-	/**
 	 * Delete deprecated item api caches.
 	 *
 	 * @return void
 	 */
 	private function upgrade_2019_4_0() {
-		$nr_of_item_caches = $this->get_record_count( 'item' );
-		for ( $count = 0; $count * 100 < $nr_of_item_caches; $count++ ) {
-			$item_caches = $this->get_api_data( 'item', 100, $count + 1 );
-			foreach ( $item_caches as $item_cache ) {
-				$this->delete_cache( $item_cache['cache_key'], true );
+		global $wpdb;
+
+		// Each batch deletes the rows it selected, so always take the first batch (no offset, which would skip rows).
+		$sql = "SELECT `cache_key` FROM `{$this->db_table_caches}` WHERE `cache_type` = %s LIMIT 100";
+		do {
+			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+			$cache_keys = $wpdb->get_col( $wpdb->prepare( $sql, 'item' ) );
+			foreach ( $cache_keys as $cache_key ) {
+				$this->delete_cache( $cache_key, true );
 			}
-		}
+			$batch_size = count( $cache_keys );
+		} while ( 100 === $batch_size );
 	}
 
 	/**
