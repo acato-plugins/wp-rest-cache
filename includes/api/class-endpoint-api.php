@@ -184,7 +184,7 @@ class Endpoint_Api {
 			}
 
 			ksort( $params );
-			$uncached_parameters = get_option( 'wp_rest_cache_uncached_parameters', [] );
+			$uncached_parameters = Problem_Log::get_instance()->setting_array( 'wp_rest_cache_uncached_parameters', [] );
 			if ( $uncached_parameters ) {
 				foreach ( $uncached_parameters as $uncached_parameter ) {
 					if ( isset( $params[ $uncached_parameter ] ) ) {
@@ -220,7 +220,7 @@ class Endpoint_Api {
 			}
 		}
 
-		$cacheable_request_headers = get_option( 'wp_rest_cache_cacheable_request_headers', [] );
+		$cacheable_request_headers = Problem_Log::get_instance()->setting_array( 'wp_rest_cache_cacheable_request_headers', [] );
 		$route                     = $this->get_requested_route();
 		if ( null !== $route && is_array( $cacheable_request_headers ) && count( $cacheable_request_headers ) ) {
 			foreach ( $cacheable_request_headers as $endpoint => $cacheable_headers ) {
@@ -735,7 +735,7 @@ class Endpoint_Api {
 		$skip_for_credentials = $this->has_authorization_credentials() && ! $this->authorization_header_is_cacheable();
 
 		// Default only cache GET-requests.
-		$allowed_request_methods = get_option( 'wp_rest_cache_allowed_request_methods', [ 'GET' ] );
+		$allowed_request_methods = Problem_Log::get_instance()->setting_array( 'wp_rest_cache_allowed_request_methods', [ 'GET' ] );
 		// No filter_input, see https://stackoverflow.com/questions/25232975/php-filter-inputinput-server-request-method-returns-null/36205923.
 		$request_method = isset( $_SERVER['REQUEST_METHOD'] ) ? filter_var( $_SERVER['REQUEST_METHOD'], FILTER_SANITIZE_FULL_SPECIAL_CHARS ) : 'GET';
 		if ( ! in_array( $request_method, $allowed_request_methods, true ) ) {
@@ -792,11 +792,11 @@ class Endpoint_Api {
 			return true;
 		}
 
-		if ( ! $this->route_matches_endpoints( $route, get_option( 'wp_rest_cache_allowed_endpoints', [] ) ) ) {
+		if ( ! $this->route_matches_endpoints( $route, Problem_Log::get_instance()->setting_array( 'wp_rest_cache_allowed_endpoints', [] ) ) ) {
 			return true;
 		}
 
-		if ( $this->route_matches_endpoints( $route, get_option( 'wp_rest_cache_disallowed_endpoints', [] ) ) ) {
+		if ( $this->route_matches_endpoints( $route, Problem_Log::get_instance()->setting_array( 'wp_rest_cache_disallowed_endpoints', [] ) ) ) {
 			return true;
 		}
 
@@ -823,7 +823,7 @@ class Endpoint_Api {
 	 */
 	private function get_requested_route() {
 		$request_uri = (string) $this->request_uri;
-		$rest_prefix = sprintf( '/%s/', get_option( 'wp_rest_cache_rest_prefix', 'wp-json' ) );
+		$rest_prefix = sprintf( '/%s/', Problem_Log::get_instance()->setting_string( 'wp_rest_cache_rest_prefix', 'wp-json' ) );
 		$path        = (string) wp_parse_url( $request_uri, PHP_URL_PATH );
 		$position    = strpos( $path, $rest_prefix );
 		if ( false !== $position ) {
@@ -1080,7 +1080,7 @@ class Endpoint_Api {
 			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only.
 			$route = sanitize_text_field( wp_unslash( $_GET['rest_route'] ) );
 		} else {
-			$rest_prefix = sprintf( '/%s/', get_option( 'wp_rest_cache_rest_prefix', 'wp-json' ) );
+			$rest_prefix = sprintf( '/%s/', Problem_Log::get_instance()->setting_string( 'wp_rest_cache_rest_prefix', 'wp-json' ) );
 			$path        = (string) wp_parse_url( (string) $this->request_uri, PHP_URL_PATH );
 			$position    = strpos( $path, $rest_prefix );
 			if ( false !== $position ) {
