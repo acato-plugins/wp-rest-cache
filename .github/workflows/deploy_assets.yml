@@ -1,9 +1,9 @@
 # See: https://github.com/10up/action-wordpress-plugin-asset-update
 name: Plugin asset/readme update
+# Only run by hand (Actions > Run workflow). Releases are published by deploy.yml when a tag is pushed, which also
+# updates the readme and the assets, so a merge to master never changes the wordpress.org listing.
 on:
-  push:
-    branches:
-      - master
+  workflow_dispatch:
 jobs:
   trunk:
     name: Push to master
