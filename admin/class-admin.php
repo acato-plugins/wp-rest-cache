@@ -684,8 +684,14 @@ class Admin {
 	 * @return bool True if it is WP REST Cache.
 	 */
 	private function is_own_plugin( string $plugin ): bool {
-		// The default location, or wherever this copy is actually installed (for example a folder with another name).
-		return in_array( $plugin, [ 'wp-rest-cache/wp-rest-cache.php', plugin_basename( dirname( __DIR__ ) . '/wp-rest-cache.php' ) ], true );
+		static $is_own_plugin = [];
+
+		if ( ! isset( $is_own_plugin[ $plugin ] ) ) {
+			// The default location, or wherever this copy is actually installed (for example a folder with another name).
+			$is_own_plugin[ $plugin ] = in_array( $plugin, [ 'wp-rest-cache/wp-rest-cache.php', plugin_basename( dirname( __DIR__ ) . '/wp-rest-cache.php' ) ], true );
+		}
+
+		return $is_own_plugin[ $plugin ];
 	}
 
 	/**
