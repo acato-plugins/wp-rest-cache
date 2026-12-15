@@ -150,7 +150,8 @@ class Admin {
 	 */
 	public function set_screen_option( $option_value, $option, $value ): int {
 		if ( 'caches_per_page' === $option ) {
-			return $value;
+			// Every row is checked against its transient, keep a page within reason.
+			return min( max( 1, (int) $value ), 200 );
 		}
 
 		return $option_value;

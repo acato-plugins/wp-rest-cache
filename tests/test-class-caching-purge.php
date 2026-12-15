@@ -110,7 +110,7 @@ class Test_Caching_Purge extends Caching_Test_Case {
 		$this->assertTrue( $this->cache_row_exists( $cache_id ) );
 	}
 
-	public function test_does_nothing_when_regeneration_is_enabled() {
+	public function test_keeps_flushed_and_recently_expired_caches_when_regeneration_is_enabled() {
 		update_option( 'wp_rest_cache_regenerate', '1' );
 
 		$expired = $this->insert_cache( [ 'expiration' => $this->local_time( -2 * DAY_IN_SECONDS ) ] );
@@ -125,6 +125,27 @@ class Test_Caching_Purge extends Caching_Test_Case {
 
 		$this->assertTrue( $this->cache_row_exists( $expired ) );
 		$this->assertTrue( $this->cache_row_exists( $flushed ) );
+	}
+
+	public function test_purges_long_expired_caches_when_regeneration_is_enabled() {
+		update_option( 'wp_rest_cache_regenerate', '1' );
+
+		$expired = $this->insert_cache( [ 'expiration' => $this->local_time( -31 * DAY_IN_SECONDS ) ] );
+
+		Caching::get_instance()->purge_stale_caches();
+
+		$this->assertFalse( $this->cache_row_exists( $expired ) );
+	}
+
+	public function test_purge_filter_returning_false_keeps_everything_when_regeneration_is_enabled() {
+		update_option( 'wp_rest_cache_regenerate', '1' );
+		add_filter( 'wp_rest_cache/purge_stale_caches', '__return_false' );
+
+		$expired = $this->insert_cache( [ 'expiration' => $this->local_time( -31 * DAY_IN_SECONDS ) ] );
+
+		Caching::get_instance()->purge_stale_caches();
+
+		$this->assertTrue( $this->cache_row_exists( $expired ) );
 	}
 
 	public function test_purge_filter_overrides_the_regeneration_default() {
