@@ -93,6 +93,31 @@ class Test_Caching_Regenerate extends Caching_Test_Case {
 		$this->assertStringContainsString( '/wp-json/wp/v2/posts/2', $this->http_calls[0][0] );
 	}
 
+	public function test_does_not_regenerate_a_request_uri_for_another_host() {
+		$this->seed_cache_needing_regen( '//other.example/wp-json/wp/v2/posts/1', $this->flushed_sentinel(), true );
+		$this->seed_cache_needing_regen( 'http://other.example/wp-json/wp/v2/posts/1', $this->flushed_sentinel(), true );
+
+		Caching::get_instance()->regenerate_expired_caches();
+
+		$this->assertSame( [], $this->http_calls );
+	}
+
+	public function test_stops_regenerating_when_the_time_budget_is_used() {
+		update_option( 'wp_rest_cache_regenerate_number', 10 );
+		add_filter(
+			'wp_rest_cache/regenerate_time_budget',
+			function () {
+				return 0;
+			}
+		);
+		$this->seed_cache_needing_regen( '/wp-json/wp/v2/posts/1', $this->flushed_sentinel(), false, 2, 'one' );
+		$this->seed_cache_needing_regen( '/wp-json/wp/v2/posts/2', $this->flushed_sentinel(), false, 1, 'two' );
+
+		Caching::get_instance()->regenerate_expired_caches();
+
+		$this->assertCount( 1, $this->http_calls );
+	}
+
 	public function test_does_not_regenerate_rows_still_warm_in_transients() {
 		$this->seed_cache_needing_regen( '/wp-json/wp/v2/posts/3', '2099-01-01 00:00:00', true );
 

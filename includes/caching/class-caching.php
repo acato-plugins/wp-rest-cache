@@ -88,6 +88,13 @@ class Caching {
 	const FLUSH_LOOSE = 'loose';
 
 	/**
+	 * The number of caches deleted per batch by clear_caches() and cleanup_deleted_caches().
+	 *
+	 * @var int
+	 */
+	const BATCH_SIZE = 500;
+
+	/**
 	 * The singleton instance of this class.
 	 *
 	 * @access private
@@ -120,6 +127,23 @@ class Caching {
 	 * @var    bool $is_single Whether the current cache is a single item cache.
 	 */
 	private $is_single;
+
+	/**
+	 * Relations collected while a cache is registered, written in one query afterwards. Null when relations are written
+	 * one by one.
+	 *
+	 * @access private
+	 * @var    array<string,array{0:int,1:string,2:string}>|null $pending_relations The relations, keyed to remove duplicates.
+	 */
+	private $pending_relations = null;
+
+	/**
+	 * When the current run of the regenerate cron started, null when it isn't running.
+	 *
+	 * @access private
+	 * @var    float|null $regenerate_started The start time.
+	 */
+	private $regenerate_started = null;
 
 	/**
 	 * Class constructor.
@@ -325,22 +349,119 @@ class Caching {
 	public function clear_caches( $force = false ) {
 		global $wpdb;
 
-		$sql =
-			"SELECT `cache_key`
-            FROM `{$this->db_table_caches}`";
+		$last_id   = 0;
+		$has_cache = false;
+		do {
+			// Keyset pagination: each batch starts after the last row of the previous one, whether it was deleted or not.
+			$sql = "SELECT `cache_id`, `cache_key`
+				FROM `{$this->db_table_caches}`
+				WHERE `cache_id` > %d
+				ORDER BY `cache_id`
+				LIMIT %d";
 
-		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-		$caches = $wpdb->get_results( $sql );
-
-		if ( $caches ) {
-			foreach ( $caches as $cache ) {
-				$this->delete_cache( $cache->cache_key, $force );
+			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+			$caches = $wpdb->get_results( $wpdb->prepare( $sql, $last_id, self::BATCH_SIZE ) );
+			if ( ! $caches ) {
+				break;
 			}
 
-			return true;
+			$has_cache  = true;
+			$last_id    = (int) end( $caches )->cache_id;
+			$batch_size = count( $caches );
+			$this->delete_caches_batch( $caches, $force );
+		} while ( self::BATCH_SIZE === $batch_size );
+
+		return $has_cache;
+	}
+
+	/**
+	 * Delete the transients and relations of a batch of caches, and delete their rows or mark them as flushed and
+	 * cleaned. The batch equivalent of delete_cache().
+	 *
+	 * @since 2026.4.6
+	 *
+	 * @param array<int,object> $caches The caches, each with a `cache_id` and `cache_key` (and optionally `deleted`).
+	 * @param bool              $force  Whether to delete all rows. Otherwise only rows with `deleted` set are deleted.
+	 *
+	 * @return void
+	 */
+	private function delete_caches_batch( $caches, $force ) {
+		global $wpdb;
+
+		if ( empty( $caches ) ) {
+			return;
 		}
 
-		return false;
+		$transient_keys = [];
+		$cache_ids      = [];
+		$deleted_ids    = [];
+		foreach ( $caches as $cache ) {
+			$transient_keys[] = $this->transient_key( $cache->cache_key );
+			$cache_ids[]      = (int) $cache->cache_id;
+			if ( $force || ! empty( $cache->deleted ) ) {
+				$deleted_ids[] = (int) $cache->cache_id;
+			}
+		}
+
+		$this->delete_transients( $transient_keys );
+
+		// phpcs:disable WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$id_list = implode( ',', $cache_ids );
+		$wpdb->query( "DELETE FROM `{$this->db_table_relations}` WHERE `cache_id` IN ({$id_list})" );
+
+		if ( $deleted_ids ) {
+			$deleted_list = implode( ',', $deleted_ids );
+			$wpdb->query( "DELETE FROM `{$this->db_table_caches}` WHERE `cache_id` IN ({$deleted_list})" );
+		}
+
+		$flushed_ids = array_diff( $cache_ids, $deleted_ids );
+		if ( $flushed_ids ) {
+			$flushed_list = implode( ',', $flushed_ids );
+			$wpdb->query(
+				$wpdb->prepare(
+					"UPDATE `{$this->db_table_caches}` SET `expiration` = %s, `cleaned` = 1 WHERE `cache_id` IN ({$flushed_list})",
+					date_i18n( 'Y-m-d H:i:s', 1 )
+				)
+			);
+		}
+		// phpcs:enable
+	}
+
+	/**
+	 * Delete transients in bulk: from the object cache when transients are stored there, otherwise from the options
+	 * table in one query (on its unique option_name index).
+	 *
+	 * @since 2026.4.6
+	 *
+	 * @param array<int,string> $transient_keys The transient names.
+	 *
+	 * @return void
+	 */
+	private function delete_transients( $transient_keys ) {
+		global $wpdb;
+
+		if ( empty( $transient_keys ) ) {
+			return;
+		}
+
+		if ( wp_using_ext_object_cache() ) {
+			wp_cache_delete_multiple( $transient_keys, 'transient' );
+
+			return;
+		}
+
+		$option_names = [];
+		foreach ( $transient_keys as $transient_key ) {
+			$option_names[] = '_transient_' . $transient_key;
+			$option_names[] = '_transient_timeout_' . $transient_key;
+		}
+
+		$placeholders = implode( ',', array_fill( 0, count( $option_names ), '%s' ) );
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare,WordPress.DB.DirectDatabaseQuery
+		$wpdb->query( $wpdb->prepare( "DELETE FROM `{$wpdb->options}` WHERE `option_name` IN ({$placeholders})", $option_names ) );
+
+		// Transients without an expiration may have been loaded with the autoloaded options.
+		wp_cache_delete_multiple( $option_names, 'options' );
 	}
 
 	/**
@@ -641,44 +762,29 @@ class Caching {
 	private function get_all_term_ancestors( $term_ids, $taxonomy ) {
 		global $wpdb;
 
-		if ( empty( $term_ids ) ) {
-			return [];
-		}
+		$ancestors = [];
+		$visited   = array_fill_keys( array_map( 'intval', $term_ids ), true );
+		$current   = array_keys( $visited );
 
-		$term_ids       = array_map( 'intval', $term_ids );
-		$ancestors      = [];
-		$terms_to_check = $term_ids;
+		// One query per level of the hierarchy, only for the terms on the path up, instead of every term with a parent.
+		while ( ! empty( $current ) ) {
+			$placeholders = implode( ',', array_fill( 0, count( $current ), '%d' ) );
+			$parents      = $wpdb->get_col(
+				$wpdb->prepare(
+					// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
+					"SELECT DISTINCT `parent` FROM {$wpdb->term_taxonomy} WHERE `taxonomy` = %s AND `term_id` IN ({$placeholders}) AND `parent` > 0",
+					array_merge( [ $taxonomy ], $current )
+				)
+			);
 
-		// Get the taxonomy's hierarchical term data in a single query.
-		// We'll traverse up the parent chain iteratively to avoid recursive queries.
-		$placeholders = implode( ',', array_fill( 0, count( $term_ids ), '%d' ) );
-
-		// Get all terms in this taxonomy that could be ancestors (have no parent or are parents of our terms).
-		$all_terms = $wpdb->get_results(
-			$wpdb->prepare(
-				"SELECT t.term_id, tt.parent
-			FROM {$wpdb->terms} t
-			INNER JOIN {$wpdb->term_taxonomy} tt ON t.term_id = tt.term_id
-			WHERE tt.taxonomy = %s AND tt.parent > 0",
-				$taxonomy
-			)
-		);
-
-		// Build a parent lookup map.
-		$parent_map = [];
-		foreach ( $all_terms as $term ) {
-			$parent_map[ (int) $term->term_id ] = (int) $term->parent;
-		}
-
-		// Traverse up the parent chain for each affected term.
-		foreach ( $term_ids as $term_id ) {
-			$current = $term_id;
-			while ( isset( $parent_map[ $current ] ) && $parent_map[ $current ] > 0 ) {
-				$parent = $parent_map[ $current ];
-				if ( ! in_array( $parent, $ancestors, true ) ) {
-					$ancestors[] = $parent;
+			$current = [];
+			foreach ( array_map( 'intval', $parents ) as $parent ) {
+				// The visited list also stops a corrupt hierarchy with a loop.
+				if ( ! isset( $visited[ $parent ] ) ) {
+					$visited[ $parent ] = true;
+					$ancestors[]        = $parent;
+					$current[]          = $parent;
 				}
-				$current = $parent;
 			}
 		}
 
@@ -721,11 +827,13 @@ class Caching {
 				ON `r`.`cache_id` = `c`.`cache_id`
 			SET `c`.`expiration` = %s
 			WHERE `r`.`object_id` IN ({$placeholders})
-			AND `r`.`object_type` = %s";
+			AND `r`.`object_type` = %s
+			AND `c`.`expiration` <> %s";
 
 		$prepare_args   = [ date_i18n( 'Y-m-d H:i:s', 1 ) ];
 		$prepare_args   = array_merge( $prepare_args, array_map( 'strval', $ids ) );
 		$prepare_args[] = $object_type;
+		$prepare_args[] = date_i18n( 'Y-m-d H:i:s', 1 );
 
 		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 		$affected_rows = $wpdb->query( $wpdb->prepare( $sql, $prepare_args ) );
@@ -996,16 +1104,26 @@ class Caching {
 			$set_clause .= ', `c`.`deleted` = `c`.`is_single`';
 		}
 
+		// A cache that is already flushed doesn't need to be written again (e.g. by both save_post and
+		// transition_post_status), unless it also needs to be marked as deleted.
+		$where_not_flushed = ( $delete || $force_single_delete ) ? '' : 'AND `c`.`expiration` <> %s';
+
 		$sql =
 			"UPDATE `{$this->db_table_caches}` AS `c`
                 JOIN `{$this->db_table_relations}` AS `r`
                     ON `r`.`cache_id` = `c`.`cache_id`
                 SET {$set_clause}
                 WHERE `r`.`object_id` = %s
-                AND `r`.`object_type` = %s";
+                AND `r`.`object_type` = %s
+                {$where_not_flushed}";
+
+		$prepare_args = [ date_i18n( 'Y-m-d H:i:s', 1 ), $id, $object_type ];
+		if ( '' !== $where_not_flushed ) {
+			$prepare_args[] = date_i18n( 'Y-m-d H:i:s', 1 );
+		}
 
 		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-		$affected_rows = $wpdb->query( $wpdb->prepare( $sql, date_i18n( 'Y-m-d H:i:s', 1 ), $id, $object_type ) );
+		$affected_rows = $wpdb->query( $wpdb->prepare( $sql, $prepare_args ) );
 
 		if ( 0 !== $affected_rows && false !== $affected_rows ) {
 			$this->schedule_cleanup();
@@ -1037,9 +1155,15 @@ class Caching {
 		if ( $delete ) {
 			$set_clause = '`expiration` = %s,
                 	`deleted` = 1';
+			// Also mark flushed caches as deleted.
+			$where_not_done = 'AND `deleted` <> %d';
+			$not_done_value = 1;
 		} else {
 			$set_clause =
 				'`expiration` = %s';
+			// A cache that is already flushed doesn't need to be written again.
+			$where_not_done = 'AND `expiration` <> %s';
+			$not_done_value = date_i18n( 'Y-m-d H:i:s', 1 );
 		}
 
 		$sql =
@@ -1047,10 +1171,11 @@ class Caching {
 				SET {$set_clause}
                 WHERE `cache_type` = %s 
                 AND `object_type` = %s
-                AND `is_single` = %d";
+                AND `is_single` = %d
+                {$where_not_done}";
 
 		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-		$affected_rows = $wpdb->query( $wpdb->prepare( $sql, date_i18n( 'Y-m-d H:i:s', 1 ), 'endpoint', $object_type, false ) );
+		$affected_rows = $wpdb->query( $wpdb->prepare( $sql, date_i18n( 'Y-m-d H:i:s', 1 ), 'endpoint', $object_type, false, $not_done_value ) );
 
 		if ( 0 !== $affected_rows && false !== $affected_rows ) {
 			$this->schedule_cleanup();
@@ -1175,18 +1300,10 @@ class Caching {
 			return null;
 		}
 
-		$result['is_active'] = ( false !== get_transient( $this->transient_key( $result['cache_key'] ) ) && 1 !== strtotime( $result['expiration'] ) );
-		if ( ! $result['is_active'] ) {
-			if ( 1 === strtotime( $result['expiration'] ) ) {
-				$result['expiration'] = __( 'Flushed', 'wp-rest-cache' );
-			} else {
-				$result['expiration'] = __( 'Expired', 'wp-rest-cache' );
-			}
-		} elseif ( 0 === strtotime( $result['expiration'] ) ) {
-			$result['expiration'] = __( 'Unlimited', 'wp-rest-cache' );
-		}
+		$results = [ $result ];
+		$this->add_cache_status( $results );
 
-		return $result;
+		return $results[0];
 	}
 
 	/**
@@ -1266,6 +1383,14 @@ class Caching {
 		 */
 		do_action( 'wp_rest_cache/insert_cache_relation', $cache_id, $object_id, $object_type );
 
+		if ( is_array( $this->pending_relations ) ) {
+			$relation = [ (int) $cache_id, (string) $object_id, (string) $object_type ];
+
+			$this->pending_relations[ implode( '|', $relation ) ] = $relation;
+
+			return;
+		}
+
 		$wpdb->replace(
 			$this->db_table_relations,
 			[
@@ -1322,7 +1447,10 @@ class Caching {
 		 * @param mixed $data The data that is to be cached
 		 * @param string $uri The requested URI
 		 */
-		$object_type = apply_filters( 'wp_rest_cache/determine_object_type', $this->determine_object_type( $data ), $cache_key, $data, $uri );
+		// Force data to be an array, once.
+		$array_data = json_decode( wp_json_encode( $data['data'] ), true );
+
+		$object_type = apply_filters( 'wp_rest_cache/determine_object_type', $this->determine_object_type( [ 'data' => $array_data ], true ), $cache_key, $data, $uri );
 
 		/**
 		 * Determine if the cache contains a single item or is a collection of items.
@@ -1353,24 +1481,58 @@ class Caching {
 			);
 		}
 
-		// Force data to be an array.
-		$data['data'] = json_decode( wp_json_encode( $data['data'] ), true );
+		$data['data'] = $array_data;
 
-		$this->process_recursive_cache_relations( $cache_id, $data['data'] );
+		// Collect the relations (also those inserted by the process_cache_relations action) and write them at once.
+		$this->pending_relations = [];
+		try {
+			$this->process_recursive_cache_relations( $cache_id, $data['data'] );
 
-		/**
-		 * Process cache relations.
-		 *
-		 * Allows external processing of cache relations.
-		 *
-		 * @since 2018.4.2
-		 *
-		 * @param int $cache_id The row id of the current cache.
-		 * @param mixed $data The data that is to be cached.
-		 * @param string $object_type Object type.
-		 * @param string $uri The requested URI.
-		 */
-		do_action( 'wp_rest_cache/process_cache_relations', $cache_id, $data, $object_type, $uri );
+			/**
+			 * Process cache relations.
+			 *
+			 * Allows external processing of cache relations.
+			 *
+			 * @since 2018.4.2
+			 *
+			 * @param int $cache_id The row id of the current cache.
+			 * @param mixed $data The data that is to be cached.
+			 * @param string $object_type Object type.
+			 * @param string $uri The requested URI.
+			 */
+			do_action( 'wp_rest_cache/process_cache_relations', $cache_id, $data, $object_type, $uri );
+		} finally {
+			$relations               = $this->pending_relations;
+			$this->pending_relations = null;
+		}
+
+		$this->insert_cache_relations( $relations );
+	}
+
+	/**
+	 * Insert cache relations, in chunks of multi-row queries.
+	 *
+	 * @since 2026.4.6
+	 *
+	 * @param array<string,array{0:int,1:string,2:string}> $relations The relations: cache ID, object ID and object type.
+	 *
+	 * @return void
+	 */
+	private function insert_cache_relations( $relations ) {
+		global $wpdb;
+
+		foreach ( array_chunk( array_values( $relations ), self::BATCH_SIZE ) as $chunk ) {
+			$values = [];
+			$args   = [];
+			foreach ( $chunk as $relation ) {
+				$values[] = '(%d, %s, %s)';
+				$args     = array_merge( $args, $relation );
+			}
+
+			$sql = "INSERT IGNORE INTO `{$this->db_table_relations}` ( `cache_id`, `object_id`, `object_type` ) VALUES " . implode( ',', $values );
+			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+			$wpdb->query( $wpdb->prepare( $sql, $args ) );
+		}
 	}
 
 	/**
@@ -1444,13 +1606,16 @@ class Caching {
 	/**
 	 * Determine the cache object type, based upon the cached data.
 	 *
-	 * @param array<string,mixed> $data The cached data.
+	 * @param array<string,mixed> $data     The cached data.
+	 * @param bool                $is_array Whether the data has already been converted to arrays.
 	 *
 	 * @return string The object type, or 'unknown' if it could not be determined.
 	 */
-	private function determine_object_type( $data ) {
+	private function determine_object_type( $data, $is_array = false ) {
 		// Force data to be an array.
-		$data['data'] = json_decode( wp_json_encode( $data['data'] ), true );
+		if ( ! $is_array ) {
+			$data['data'] = json_decode( wp_json_encode( $data['data'] ), true );
+		}
 
 		if ( array_key_exists( 'id', $data['data'] ) ) {
 			$this->is_single = true;
@@ -1503,18 +1668,7 @@ class Caching {
             LIMIT %d, %d";
 		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 		$results = $wpdb->get_results( $wpdb->prepare( $sql, $prepare_args ), ARRAY_A );
-		foreach ( $results as &$result ) {
-			$result['is_active'] = ( false !== get_transient( $this->transient_key( $result['cache_key'] ) ) && 1 !== strtotime( $result['expiration'] ) );
-			if ( ! $result['is_active'] ) {
-				if ( 1 === strtotime( $result['expiration'] ) ) {
-					$result['expiration'] = __( 'Flushed', 'wp-rest-cache' );
-				} else {
-					$result['expiration'] = __( 'Expired', 'wp-rest-cache' );
-				}
-			} elseif ( 0 === strtotime( $result['expiration'] ) ) {
-				$result['expiration'] = __( 'Unlimited', 'wp-rest-cache' );
-			}
-		}
+		$this->add_cache_status( $results );
 
 		/**
 		 * Filter the cache data returned for the API Caches table.
@@ -1527,6 +1681,101 @@ class Caching {
 		 * @param string                         $api_type The API type (endpoint).
 		 */
 		return apply_filters( 'wp_rest_cache/api_caches_table_data', $results, $api_type );
+	}
+
+	/**
+	 * Add whether each cache is active, and a readable expiration for inactive and unlimited caches.
+	 *
+	 * @since 2026.4.6
+	 *
+	 * @param array<int,array<string,mixed>> $rows The cache rows, changed in place.
+	 *
+	 * @return void
+	 */
+	private function add_cache_status( &$rows ) {
+		$transient_keys = [];
+		foreach ( $rows as $row ) {
+			$transient_keys[] = $this->transient_key( $row['cache_key'] );
+		}
+		$existing = $this->get_existing_transients( $transient_keys );
+
+		foreach ( $rows as &$row ) {
+			$row['is_active'] = isset( $existing[ $this->transient_key( $row['cache_key'] ) ] ) && 1 !== strtotime( $row['expiration'] );
+			if ( ! $row['is_active'] ) {
+				if ( 1 === strtotime( $row['expiration'] ) ) {
+					$row['expiration'] = __( 'Flushed', 'wp-rest-cache' );
+				} else {
+					$row['expiration'] = __( 'Expired', 'wp-rest-cache' );
+				}
+			} elseif ( 0 === strtotime( $row['expiration'] ) ) {
+				$row['expiration'] = __( 'Unlimited', 'wp-rest-cache' );
+			}
+		}
+		unset( $row );
+	}
+
+	/**
+	 * Find out which transients exist and haven't expired, without loading the cached responses from the database.
+	 *
+	 * @since 2026.4.6
+	 *
+	 * @param array<int,string> $transient_keys The transient names.
+	 *
+	 * @return array<string,bool> The names of the existing transients as keys.
+	 */
+	private function get_existing_transients( $transient_keys ) {
+		global $wpdb;
+
+		if ( empty( $transient_keys ) ) {
+			return [];
+		}
+
+		if ( wp_using_ext_object_cache() ) {
+			$existing = [];
+			foreach ( wp_cache_get_multiple( $transient_keys, 'transient' ) as $transient_key => $value ) {
+				if ( false !== $value ) {
+					$existing[ $transient_key ] = true;
+				}
+			}
+
+			return $existing;
+		}
+
+		$option_names = [];
+		foreach ( $transient_keys as $transient_key ) {
+			$option_names[] = '_transient_' . $transient_key;
+			$option_names[] = '_transient_timeout_' . $transient_key;
+		}
+
+		$placeholders = implode( ',', array_fill( 0, count( $option_names ), '%s' ) );
+		// Only the timeouts are read, for the cached responses only the names.
+		$rows = $wpdb->get_results(
+			$wpdb->prepare(
+				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
+				"SELECT `option_name`, IF( `option_name` LIKE %s, `option_value`, '' ) AS `timeout` FROM `{$wpdb->options}` WHERE `option_name` IN ({$placeholders})",
+				array_merge( [ $wpdb->esc_like( '_transient_timeout_' ) . '%' ], $option_names )
+			)
+		);
+
+		$values   = [];
+		$timeouts = [];
+		foreach ( $rows as $row ) {
+			if ( str_starts_with( $row->option_name, '_transient_timeout_' ) ) {
+				$timeouts[ substr( $row->option_name, strlen( '_transient_timeout_' ) ) ] = (int) $row->timeout;
+			} else {
+				$values[ substr( $row->option_name, strlen( '_transient_' ) ) ] = true;
+			}
+		}
+
+		$existing = [];
+		foreach ( array_keys( $values ) as $transient_key ) {
+			// The same check as get_transient(): a timeout in the past means the transient has expired.
+			if ( ! isset( $timeouts[ $transient_key ] ) || $timeouts[ $transient_key ] >= time() ) {
+				$existing[ $transient_key ] = true;
+			}
+		}
+
+		return $existing;
 	}
 
 	/**
@@ -1722,6 +1971,8 @@ class Caching {
 			return;
 		}
 
+		$this->regenerate_started = microtime( true );
+
 		// Both passes walk the caches in chunks with keyset pagination (no OFFSET), so a large caches table is neither
 		// loaded into memory at once nor scanned again for every chunk.
 		$chunk_size = 500;
@@ -1805,6 +2056,31 @@ class Caching {
 	}
 
 	/**
+	 * Check whether the regenerate cron has used up its time. Each regenerated cache is a request to the site, so many
+	 * of them could otherwise run into the PHP time limit and be killed halfway.
+	 *
+	 * @since 2026.4.6
+	 *
+	 * @return bool True if no more caches should be regenerated in this run.
+	 */
+	private function regenerate_time_is_up() {
+		if ( null === $this->regenerate_started ) {
+			return false;
+		}
+
+		/**
+		 * Filter the number of seconds one run of the regenerate cron may spend regenerating caches.
+		 *
+		 * @since 2026.4.6
+		 *
+		 * @param int $time_budget The time in seconds. Default 60.
+		 */
+		$time_budget = (int) apply_filters( 'wp_rest_cache/regenerate_time_budget', MINUTE_IN_SECONDS );
+
+		return microtime( true ) - $this->regenerate_started >= $time_budget;
+	}
+
+	/**
 	 * Get the current time as a timestamp in the same time base the `expiration` column is stored in: local time,
 	 * unless Memcache(d) is used (see insert_cache_row()).
 	 *
@@ -1824,8 +2100,22 @@ class Caching {
 	 * @return bool Whether the maximum number of regenerated caches has been reached.
 	 */
 	private function regenerate_caches( $results, &$regenerate_number ) {
+		// One lookup for the whole chunk, instead of loading every cached response.
+		$transient_keys = [];
 		foreach ( $results as $result ) {
-			if ( 1 === strtotime( $result['expiration'] ) || false === get_transient( $this->transient_key( $result['cache_key'] ) ) ) {
+			if ( 1 !== strtotime( $result['expiration'] ) ) {
+				$transient_keys[] = $this->transient_key( $result['cache_key'] );
+			}
+		}
+		$existing = $this->get_existing_transients( $transient_keys );
+
+		foreach ( $results as $result ) {
+			if ( 1 === strtotime( $result['expiration'] ) || ! isset( $existing[ $this->transient_key( $result['cache_key'] ) ] ) ) {
+				// Only request URIs on this site.
+				if ( ! str_starts_with( (string) $result['request_uri'], '/' ) || str_starts_with( (string) $result['request_uri'], '//' ) ) {
+					continue;
+				}
+
 				/**
 				 * Filter whether to skip regeneration for a specific cache.
 				 *
@@ -1839,8 +2129,8 @@ class Caching {
 				}
 
 				// Regenerate.
-				$url    = Util::get_home_url() . $result['request_uri'];
-				$return = wp_remote_get(
+				$url = Util::get_home_url() . $result['request_uri'];
+				wp_remote_get(
 					$url,
 					[
 						'timeout'   => 10,
@@ -1850,7 +2140,7 @@ class Caching {
 				);
 
 				--$regenerate_number;
-				if ( $regenerate_number <= 0 ) {
+				if ( $regenerate_number <= 0 || $this->regenerate_time_is_up() ) {
 					return true;
 				}
 			}
@@ -1933,7 +2223,7 @@ class Caching {
 		 */
 		$limit = (int) apply_filters( 'wp_rest_cache/max_cleanup_caches', 1000 );
 
-		$sql = "SELECT  `cache_key`, `deleted`, `request_uri`, `request_headers`
+		$sql = "SELECT  `cache_id`, `cache_key`, `deleted`, `request_uri`, `request_headers`
                 FROM    {$this->db_table_caches}
                 WHERE   `expiration` = %s
                 AND     ( `cleaned` = %d OR `deleted` = 1 )
@@ -1950,10 +2240,8 @@ class Caching {
 		 */
 		do_action( 'wp_rest_cache/deleted_caches', $caches );
 
-		if ( $caches ) {
-			foreach ( $caches as $cache ) {
-				$this->delete_cache( $cache->cache_key, $cache->deleted );
-			}
+		foreach ( array_chunk( (array) $caches, self::BATCH_SIZE ) as $batch ) {
+			$this->delete_caches_batch( $batch, false );
 		}
 
 		// Only check whether there is anything left, counting all remaining caches isn't needed.
@@ -1997,13 +2285,19 @@ class Caching {
 		 * Should stale caches be purged from the database?
 		 *
 		 * The regenerate cron needs flushed and expired caches to know which caches to regenerate, so by default
-		 * stale caches are only purged when regeneration is disabled.
+		 * stale caches are only fully purged when regeneration is disabled. Without a callback on this filter, a
+		 * site with regeneration enabled still purges caches that expired longer than 30 days ago, so caches that are
+		 * no longer requested don't stay in the database forever.
 		 *
 		 * @since 2026.4.2
 		 *
 		 * @param bool $purge Whether stale caches should be purged.
 		 */
-		if ( ! apply_filters( 'wp_rest_cache/purge_stale_caches', ! $this->should_regenerate() ) ) {
+		$purge = apply_filters( 'wp_rest_cache/purge_stale_caches', ! $this->should_regenerate() );
+
+		// Only expired caches, after a long grace period, while the flushed caches are kept for the regenerate cron.
+		$regenerate = ! $purge && $this->should_regenerate() && ! has_filter( 'wp_rest_cache/purge_stale_caches' );
+		if ( ! $purge && ! $regenerate ) {
 			return;
 		}
 
@@ -2012,9 +2306,9 @@ class Caching {
 		 *
 		 * @since 2026.4.2
 		 *
-		 * @param int $grace_period The grace period in seconds.
+		 * @param int $grace_period The grace period in seconds. A day, or 30 days when regeneration is enabled.
 		 */
-		$grace_period = (int) apply_filters( 'wp_rest_cache/stale_cache_grace_period', DAY_IN_SECONDS );
+		$grace_period = (int) apply_filters( 'wp_rest_cache/stale_cache_grace_period', $regenerate ? 30 * DAY_IN_SECONDS : DAY_IN_SECONDS );
 
 		/**
 		 * How many stale caches should be purged in each run?
@@ -2028,14 +2322,18 @@ class Caching {
 		$now     = $this->get_expiration_now();
 		$flushed = date_i18n( 'Y-m-d H:i:s', 1 );
 
-		// Unlimited caches have an expiration of 1970-01-01 00:00:00, which is excluded by `expiration` > flushed.
-		$sql = "SELECT  `cache_id`
+		// Unlimited caches have an expiration of 1970-01-01 00:00:00, which is excluded by `expiration` > flushed. The
+		// regenerate cron needs the flushed caches, so they are only purged when it is disabled.
+		$flushed_clause = $regenerate ? '' : '( `expiration` = %s AND `cleaned` = 1 ) OR';
+		$sql            = "SELECT  `cache_id`
                 FROM    {$this->db_table_caches}
-                WHERE   ( `expiration` = %s AND `cleaned` = 1 )
-                OR      ( `expiration` > %s AND `expiration` < %s )
+                WHERE   {$flushed_clause}
+                        ( `expiration` > %s AND `expiration` < %s )
                 LIMIT   %d";
+		$prepare_args   = $regenerate ? [] : [ $flushed ];
+		$prepare_args   = array_merge( $prepare_args, [ $flushed, date_i18n( 'Y-m-d H:i:s', $now - $grace_period ), $limit ] );
 		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-		$cache_ids = $wpdb->get_col( $wpdb->prepare( $sql, $flushed, $flushed, date_i18n( 'Y-m-d H:i:s', $now - $grace_period ), $limit ) );
+		$cache_ids = $wpdb->get_col( $wpdb->prepare( $sql, $prepare_args ) );
 
 		if ( ! $cache_ids ) {
 			return;
