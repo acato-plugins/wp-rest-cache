@@ -671,7 +671,9 @@ class Problem_Log {
 			return;
 		}
 
-		$this->record( self::SOURCE_DATABASE, $location, 'query', (string) $wpdb->last_query, (string) $wpdb->last_error );
+		// One line, so the shortened query shows as much of it as possible.
+		$query = trim( (string) preg_replace( '/\s+/', ' ', (string) $wpdb->last_query ) );
+		$this->record( self::SOURCE_DATABASE, $location, 'query', $query, (string) $wpdb->last_error );
 	}
 
 	/**

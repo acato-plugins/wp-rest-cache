@@ -97,6 +97,7 @@ class Test_Problem_Log_Database extends Caching_Test_Case {
 		$this->assertSame( 'Caching::get_record_count()', $rows[0]->location );
 		$this->assertStringContainsString( "Duplicate entry '{$cache_id}' for key", $rows[0]->message );
 		$this->assertStringContainsString( 'INSERT INTO', $rows[0]->sample );
+		$this->assertStringNotContainsString( "\n", $rows[0]->sample, 'On one line' );
 	}
 
 	public function test_the_next_query_checks_the_previous_one() {
