@@ -614,7 +614,7 @@ class Caching {
 		 *
 		 * @since 2026.1.0
 		 */
-		$flush = apply_filters( 'wp_rest_cache/flush_on_meta_update', false, $meta_type, $meta_id, $object_id, $meta_key, $_meta_value );
+		$flush = Problem_Log::get_instance()->filter_bool( 'wp_rest_cache/flush_on_meta_update', false, $meta_type, $meta_id, $object_id, $meta_key, $_meta_value );
 
 		/**
 		 * Should caches be flushed on meta update? Based on meta type / meta key.
@@ -628,7 +628,7 @@ class Caching {
 		 *
 		 * @since 2026.1.0
 		 */
-		$flush = apply_filters( "wp_rest_cache/flush_on_meta_update/{$meta_type}/{$meta_key}", $flush, $meta_id, $object_id, $_meta_value );
+		$flush = Problem_Log::get_instance()->filter_bool( "wp_rest_cache/flush_on_meta_update/{$meta_type}/{$meta_key}", $flush, $meta_id, $object_id, $_meta_value );
 		if ( true === $flush ) {
 			$meta_subtype = get_object_subtype( $meta_type, $object_id );
 			$this->delete_related_caches( $object_id, $meta_subtype );
@@ -739,7 +739,7 @@ class Caching {
 		 * @param bool               $append      Whether to append new terms to the old terms.
 		 * @param array<int,int>     $old_tt_ids  Old array of term taxonomy IDs.
 		 */
-		$flush = apply_filters( 'wp_rest_cache/flush_on_set_terms', true, $object_id, $terms, $tt_ids, $taxonomy, $append, $old_tt_ids );
+		$flush = Problem_Log::get_instance()->filter_bool( 'wp_rest_cache/flush_on_set_terms', true, $object_id, $terms, $tt_ids, $taxonomy, $append, $old_tt_ids );
 
 		if ( true !== $flush ) {
 			return;
@@ -1072,7 +1072,7 @@ class Caching {
 			 * @param array  $cache_keys   Array of cache keys matching the filter (empty by default).
 			 * @param string $cache_filter The filter type identifier.
 			 */
-			$filtered_cache_keys = apply_filters( 'wp_rest_cache/filtered_cache_keys', [], $cache_filter );
+			$filtered_cache_keys = Problem_Log::get_instance()->filter_array( 'wp_rest_cache/filtered_cache_keys', [], $cache_filter );
 
 			if ( ! empty( $filtered_cache_keys ) ) {
 				// Sanitize cache keys - they should be MD5 hashes (32 hex chars).
@@ -1138,7 +1138,7 @@ class Caching {
 		 *
 		 * @param int $chunk_size The number of caches per query. Default 5000.
 		 */
-		$chunk_size = max( 1, (int) apply_filters( 'wp_rest_cache/flush_chunk_size', 5000 ) );
+		$chunk_size = max( 1, Problem_Log::get_instance()->filter_int( 'wp_rest_cache/flush_chunk_size', 5000 ) );
 
 		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		$range         = $wpdb->get_row( "SELECT MIN( `cache_id` ) AS `min_id`, MAX( `cache_id` ) AS `max_id` FROM `{$this->db_table_caches}`" );
@@ -1553,7 +1553,7 @@ class Caching {
 		// Force data to be an array, once.
 		$array_data = json_decode( wp_json_encode( $data['data'] ), true );
 
-		$object_type = apply_filters( 'wp_rest_cache/determine_object_type', $this->determine_object_type( [ 'data' => $array_data ], true ), $cache_key, $data, $uri );
+		$object_type = Problem_Log::get_instance()->filter_string( 'wp_rest_cache/determine_object_type', $this->determine_object_type( [ 'data' => $array_data ], true ), $cache_key, $data, $uri );
 
 		/**
 		 * Determine if the cache contains a single item or is a collection of items.
@@ -1566,7 +1566,7 @@ class Caching {
 		 * @param mixed $data The data that is to be cached
 		 * @param string $uri The requested URI
 		 */
-		$this->is_single = apply_filters( 'wp_rest_cache/is_single_item', $this->is_single, $data, $uri );
+		$this->is_single = Problem_Log::get_instance()->filter_bool( 'wp_rest_cache/is_single_item', (bool) $this->is_single, $data, $uri );
 
 		if ( is_null( $cache_id ) ) {
 			$cache_id = $this->insert_cache_row( $cache_key, 'endpoint', $uri, $object_type, $this->is_single, $request_headers, $request_method );
@@ -1790,7 +1790,7 @@ class Caching {
 		 * @param array<int,array<string,mixed>> $results  The cache data.
 		 * @param string                         $api_type The API type (endpoint).
 		 */
-		return apply_filters( 'wp_rest_cache/api_caches_table_data', $results, $api_type );
+		return Problem_Log::get_instance()->filter_array( 'wp_rest_cache/api_caches_table_data', $results, $api_type );
 	}
 
 	/**
@@ -2027,7 +2027,7 @@ class Caching {
 			 * @param int $timeout The timeout as set in the settings.
 			 * @param array $options An array of options, containing the current uri, the object type, the request headers and the request method.
 			 */
-			$timeout = apply_filters( 'wp_rest_cache/timeout', $timeout, $options );
+			$timeout = Problem_Log::get_instance()->filter_int( 'wp_rest_cache/timeout', $timeout, $options );
 		}
 
 		return $timeout;
@@ -2134,7 +2134,7 @@ class Caching {
 		 *
 		 * @param bool $regenerate_missing Whether to look for caches with a missing transient.
 		 */
-		if ( ! apply_filters( 'wp_rest_cache/regenerate_missing_transients', wp_using_ext_object_cache() ) ) {
+		if ( ! Problem_Log::get_instance()->filter_bool( 'wp_rest_cache/regenerate_missing_transients', wp_using_ext_object_cache() ) ) {
 			return;
 		}
 
@@ -2186,7 +2186,7 @@ class Caching {
 		 *
 		 * @param int $time_budget The time in seconds. Default 60.
 		 */
-		$time_budget = (int) apply_filters( 'wp_rest_cache/regenerate_time_budget', MINUTE_IN_SECONDS );
+		$time_budget = Problem_Log::get_instance()->filter_int( 'wp_rest_cache/regenerate_time_budget', MINUTE_IN_SECONDS );
 
 		return microtime( true ) - $this->regenerate_started >= $time_budget;
 	}
@@ -2235,7 +2235,7 @@ class Caching {
 				 * @param bool                $skip   Whether to skip regeneration. Default false.
 				 * @param array<string,mixed> $result The cache data.
 				 */
-				if ( apply_filters( 'wp_rest_cache/skip_cache_regeneration', false, $result ) ) {
+				if ( Problem_Log::get_instance()->filter_bool( 'wp_rest_cache/skip_cache_regeneration', false, $result ) ) {
 					continue;
 				}
 
@@ -2306,7 +2306,7 @@ class Caching {
 		 *
 		 * @param boolean $immediate_deletion Whether the caches should be deleted immediately (true) or with a cron (false, default).
 		 */
-		$immediate_deletion = apply_filters( 'wp_rest_cache/delete_caches_immediately', false );
+		$immediate_deletion = Problem_Log::get_instance()->filter_bool( 'wp_rest_cache/delete_caches_immediately', false );
 
 		if ( $immediate_deletion ) {
 			$this->cleanup_deleted_caches();
@@ -2332,7 +2332,7 @@ class Caching {
 		 *
 		 * @param int $limit The maximum number of cleaned up caches per cron run.
 		 */
-		$limit = (int) apply_filters( 'wp_rest_cache/max_cleanup_caches', 1000 );
+		$limit = Problem_Log::get_instance()->filter_int( 'wp_rest_cache/max_cleanup_caches', 1000 );
 
 		$sql = "SELECT  `cache_id`, `cache_key`, `deleted`, `request_uri`, `request_headers`
                 FROM    {$this->db_table_caches}
@@ -2436,7 +2436,7 @@ class Caching {
 		 *
 		 * @param bool $purge Whether stale caches should be purged.
 		 */
-		$purge = apply_filters( 'wp_rest_cache/purge_stale_caches', ! $this->should_regenerate() );
+		$purge = Problem_Log::get_instance()->filter_bool( 'wp_rest_cache/purge_stale_caches', ! $this->should_regenerate() );
 
 		// Only expired caches, after a long grace period, while the flushed caches are kept for the regenerate cron.
 		$regenerate = ! $purge && $this->should_regenerate() && ! has_filter( 'wp_rest_cache/purge_stale_caches' );
@@ -2451,7 +2451,7 @@ class Caching {
 		 *
 		 * @param int $grace_period The grace period in seconds. A day, or 30 days when regeneration is enabled.
 		 */
-		$grace_period = (int) apply_filters( 'wp_rest_cache/stale_cache_grace_period', $regenerate ? 30 * DAY_IN_SECONDS : DAY_IN_SECONDS );
+		$grace_period = Problem_Log::get_instance()->filter_int( 'wp_rest_cache/stale_cache_grace_period', $regenerate ? 30 * DAY_IN_SECONDS : DAY_IN_SECONDS );
 
 		/**
 		 * How many stale caches should be purged in each run?
@@ -2460,7 +2460,7 @@ class Caching {
 		 *
 		 * @param int $limit The maximum number of purged caches per cron run.
 		 */
-		$limit = (int) apply_filters( 'wp_rest_cache/max_purge_caches', 1000 );
+		$limit = Problem_Log::get_instance()->filter_int( 'wp_rest_cache/max_purge_caches', 1000 );
 
 		$now     = $this->get_expiration_now();
 		$flushed = date_i18n( 'Y-m-d H:i:s', 1 );

@@ -9,8 +9,7 @@
  * @subpackage WP_Rest_Cache_Plugin/Admin/Partials
  */
 
-/** This filter is documented in admin/class-admin.php in the function create_menu(). */
-if ( ! current_user_can( apply_filters( 'wp_rest_cache/settings_capability', 'administrator' ) ) ) {
+if ( ! current_user_can( \WP_Rest_Cache_Plugin\Admin\Admin::get_settings_capability() ) ) {
 	wp_die( esc_html__( 'You do not have permission to access this page.', 'wp-rest-cache' ) );
 }
 ?>
@@ -148,7 +147,7 @@ if ( ! current_user_can( apply_filters( 'wp_rest_cache/settings_capability', 'ad
 						 * @param array $wprc_request_headers The request headers array.
 						 * @param array $wp_rest_cache        The full cache data array.
 						 */
-						$wprc_request_headers = apply_filters( 'wp_rest_cache/cache_details_request_headers', $wprc_request_headers, $wp_rest_cache );
+						$wprc_request_headers = \WP_Rest_Cache_Plugin\Includes\Logging\Problem_Log::get_instance()->filter_array( 'wp_rest_cache/cache_details_request_headers', $wprc_request_headers, $wp_rest_cache );
 						?>
 						<?php if ( ! empty( $wprc_request_headers ) ) : ?>
 						<div class="postbox">

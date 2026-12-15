@@ -540,7 +540,7 @@ class Problem_Log {
 	}
 
 	/**
-	 * Apply a filter that must return a boolean. A wrong value is cast or replaced by the unfiltered value, and
+	 * Apply a filter that must return a boolean. A wrong value is cast to a boolean (its truthiness), and
 	 * logged with the callback that returned it.
 	 *
 	 * @param string $hook  The filter name.
@@ -584,12 +584,19 @@ class Problem_Log {
 	/**
 	 * Apply a filter and check the type of its result.
 	 *
+	 * - A result of the expected type is returned as is.
+	 * - A result that no callback changed is returned as is: a wrong type there comes from the value the plugin passed
+	 *   in (a stored setting), not from a callback.
+	 * - A boolean is cast, never replaced by the default, so a callback that returns 1, 'yes' or null keeps the effect
+	 *   it has with a loose check (`if ( apply_filters( ... ) )`).
+	 * - Other types are cast where that makes sense and otherwise replaced by the unfiltered value (see expect_*()).
+	 *
 	 * @param string       $type  The expected type: int, bool, string or array.
 	 * @param string       $hook  The filter name.
 	 * @param mixed        $value The value to filter, also the fallback.
 	 * @param array<mixed> $args  Further arguments passed to the callbacks.
 	 *
-	 * @return mixed The filtered value, of the expected type.
+	 * @return mixed The filtered value.
 	 */
 	private function apply_typed_filter( $type, $hook, $value, $args ) {
 		$result = apply_filters( $hook, $value, ...$args ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- Always one of the plugin's own wp_rest_cache/* filters.
@@ -600,16 +607,24 @@ class Problem_Log {
 			'string' => 'is_string',
 			'array'  => 'is_array',
 		];
-		if ( $checks[ $type ]( $result ) ) {
+		if ( $checks[ $type ]( $result ) || $result === $value ) {
 			return $result;
 		}
 
-		return $this->{'expect_' . $type}( $result, $value, self::SOURCE_FILTER, $hook, self::describe_filter_callback( $hook ) );
+		$caller = self::describe_filter_callback( $hook );
+		if ( 'bool' === $type ) {
+			$this->record( self::SOURCE_FILTER, $hook, 'bool', $result, self::RESULT_CAST, $caller );
+
+			return (bool) $result;
+		}
+
+		return $this->{'expect_' . $type}( $result, $value, self::SOURCE_FILTER, $hook, $caller );
 	}
 
 	/**
-	 * Describe the callback that runs last on a filter, which returned the filter's final value: `function()`,
-	 * `Class::method()` or `Closure (plugins/my-plugin/file.php:12)`.
+	 * Describe the callback that runs last on a filter: `function()`, `Class::method()` or
+	 * `Closure (plugins/my-plugin/file.php:12)`. It returned the final value, so it is the likely source of a wrong
+	 * one; an earlier callback may have returned it and the last one passed it on.
 	 *
 	 * @param string $hook The filter name.
 	 *

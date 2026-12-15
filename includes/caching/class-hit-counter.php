@@ -11,6 +11,8 @@
 
 namespace WP_Rest_Cache_Plugin\Includes\Caching;
 
+use WP_Rest_Cache_Plugin\Includes\Logging\Problem_Log;
+
 /**
  * Counts cache hits in a persistent object cache and writes them to the database in batches.
  *
@@ -101,7 +103,7 @@ class Hit_Counter {
 		 *
 		 * @param bool $enabled True if a persistent object cache is used.
 		 */
-		return (bool) apply_filters( 'wp_rest_cache/count_hits_in_object_cache', wp_using_ext_object_cache() );
+		return Problem_Log::get_instance()->filter_bool( 'wp_rest_cache/count_hits_in_object_cache', wp_using_ext_object_cache() );
 	}
 
 	/**

@@ -13,6 +13,7 @@ namespace WP_Rest_Cache_Plugin\Admin;
 
 use WP_Rest_Cache_Plugin\Includes\Caching\Caching;
 use WP_Rest_Cache_Plugin\Includes\Caching\Credential_Skips;
+use WP_Rest_Cache_Plugin\Includes\Logging\Problem_Log;
 
 /**
  * The admin-specific functionality of the plugin.
@@ -101,16 +102,7 @@ class Admin {
 	 * @return void
 	 */
 	public function create_menu() {
-		/**
-		 * Change who can see (and alter) the settings for the WP REST Cache.
-		 *
-		 * Allows to change the capability for the WP REST Cache settings page.
-		 *
-		 * @since 2019.4.3
-		 *
-		 * @param string $capability The capability for the settings page.
-		 */
-		$capability = apply_filters( 'wp_rest_cache/settings_capability', 'administrator' );
+		$capability = self::get_settings_capability();
 
 		$hook = add_submenu_page(
 			'options-general.php',
@@ -345,11 +337,10 @@ class Admin {
 	 * @return void
 	 */
 	public function settings_page() {
-		/** This filter is documented in the function create_menu(). */
-		if ( ! current_user_can( apply_filters( 'wp_rest_cache/settings_capability', 'administrator' ) ) ) {
+		if ( ! current_user_can( self::get_settings_capability() ) ) {
 			wp_die( esc_html__( 'You do not have permission to access this page.', 'wp-rest-cache' ) );
 		}
-		$this->settings_panels = apply_filters( 'wp_rest_cache/settings_panels', $this->settings_panels );
+		$this->settings_panels = Problem_Log::get_instance()->filter_array( 'wp_rest_cache/settings_panels', $this->settings_panels );
 
 		// Sort panels by position.
 		uasort(
@@ -389,8 +380,7 @@ class Admin {
 	 * @return void
 	 */
 	public function admin_bar_item() {
-		/** This filter is documented in the function create_menu(). */
-		if ( ! current_user_can( apply_filters( 'wp_rest_cache/settings_capability', 'administrator' ) ) ) {
+		if ( ! current_user_can( self::get_settings_capability() ) ) {
 			return;
 		}
 		/**
@@ -402,7 +392,7 @@ class Admin {
 		 *
 		 * @param boolean $show Boolean whether the 'Clear REST cache' button should be shown.
 		 */
-		$show = apply_filters( 'wp_rest_cache/display_clear_cache_button', true );
+		$show = Problem_Log::get_instance()->filter_bool( 'wp_rest_cache/display_clear_cache_button', true );
 		if ( true === $show ) {
 			global $wp_admin_bar;
 
@@ -414,6 +404,24 @@ class Admin {
 
 			$wp_admin_bar->add_menu( $args );
 		}
+	}
+
+	/**
+	 * The capability needed for the settings page, its tabs and actions.
+	 *
+	 * @return string The capability.
+	 */
+	public static function get_settings_capability() {
+		/**
+		 * Change who can see (and alter) the settings for the WP REST Cache.
+		 *
+		 * Allows to change the capability for the WP REST Cache settings page.
+		 *
+		 * @since 2019.4.3
+		 *
+		 * @param string $capability The capability for the settings page.
+		 */
+		return Problem_Log::get_instance()->filter_string( 'wp_rest_cache/settings_capability', 'administrator' );
 	}
 
 	/**
@@ -545,9 +553,8 @@ class Admin {
 	 * @return void
 	 */
 	public function check_credential_skips() {
-		/** This filter is documented in the function create_menu(). */
 		// phpcs:ignore WordPress.WP.Capabilities.Undetermined -- the same filtered capability as the settings page, defaults to 'administrator'.
-		if ( ! current_user_can( apply_filters( 'wp_rest_cache/settings_capability', 'administrator' ) ) ) {
+		if ( ! current_user_can( self::get_settings_capability() ) ) {
 			return;
 		}
 
@@ -558,7 +565,7 @@ class Admin {
 		 *
 		 * @param int $threshold The number of requests. Default 1000.
 		 */
-		$threshold = (int) apply_filters( 'wp_rest_cache/credential_skips_notice_threshold', 1000 );
+		$threshold = Problem_Log::get_instance()->filter_int( 'wp_rest_cache/credential_skips_notice_threshold', 1000 );
 		$skips     = Credential_Skips::get_instance();
 		$button    = [
 			'label' => __( 'Go to settings', 'wp-rest-cache' ),
@@ -665,8 +672,7 @@ class Admin {
 	 */
 	public function flush_caches() {
 		check_ajax_referer( 'wp_rest_cache_clear_cache_ajax', 'wp_rest_cache_nonce' );
-		/** This filter is documented in the function create_menu(). */
-		if ( ! current_user_can( apply_filters( 'wp_rest_cache/settings_capability', 'administrator' ) ) ) {
+		if ( ! current_user_can( self::get_settings_capability() ) ) {
 			wp_die( esc_html__( 'You do not have permission to perform this action.', 'wp-rest-cache' ) );
 		}
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- nonce verified above via check_ajax_referer.
