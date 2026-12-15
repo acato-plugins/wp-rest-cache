@@ -710,7 +710,7 @@ class Admin {
 
 		// Wordfence alters the output of the users endpoint, so flush all users endpoint caches.
 		if ( 'wordfence/wordfence.php' === $plugin ) {
-			$rest_prefix = sprintf( '/%s/', get_option( 'wp_rest_cache_rest_prefix', 'wp-json' ) );
+			$rest_prefix = sprintf( '/%s/', Problem_Log::get_instance()->setting_string( 'wp_rest_cache_rest_prefix', 'wp-json' ) );
 			$caching     = Caching::get_instance();
 			if ( $network_wide ) {
 				$site_ids = get_sites(
@@ -723,7 +723,7 @@ class Admin {
 					switch_to_blog( (int) $site_id );
 					// A site that wasn't visited since WP REST Cache was activated has no tables (and no caches) yet.
 					if ( $caching->tables_exist() ) {
-						$rest_prefix = sprintf( '/%s/', get_option( 'wp_rest_cache_rest_prefix', 'wp-json' ) );
+						$rest_prefix = sprintf( '/%s/', Problem_Log::get_instance()->setting_string( 'wp_rest_cache_rest_prefix', 'wp-json' ) );
 						$caching->delete_cache_by_endpoint( $rest_prefix . 'wp/v2/users', Caching::FLUSH_LOOSE );
 					}
 					restore_current_blog();

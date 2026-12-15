@@ -214,7 +214,7 @@ class Caching {
 			return $cache;
 		}
 
-		$cache_hit_recording = get_option( 'wp_rest_cache_hit_recording', true );
+		$cache_hit_recording = Problem_Log::get_instance()->setting_bool( 'wp_rest_cache_hit_recording', true );
 		$hit_counter         = Hit_Counter::get_instance();
 
 		// Without a persistent object cache, one query checks that the cache wasn't flushed and counts the hit.
@@ -2006,7 +2006,7 @@ class Caching {
 	 * @return int Timeout (in seconds if calculated).
 	 */
 	public function get_timeout( $calculated = true, $options = [] ) {
-		$timeout = defined( 'WP_REST_CACHE_TIMEOUT' ) ? WP_REST_CACHE_TIMEOUT : get_option( 'wp_rest_cache_timeout', 1 );
+		$timeout = Problem_Log::get_instance()->setting_int( 'wp_rest_cache_timeout', 1, 'WP_REST_CACHE_TIMEOUT' );
 		if ( $calculated ) {
 			$timeout_interval = $this->get_timeout_interval();
 			$timeout          = $timeout * $timeout_interval;
@@ -2039,7 +2039,7 @@ class Caching {
 	 * @return int Timeout interval in seconds.
 	 */
 	public function get_timeout_interval() {
-		return defined( 'WP_REST_CACHE_TIMEOUT_INTERVAL' ) ? WP_REST_CACHE_TIMEOUT_INTERVAL : get_option( 'wp_rest_cache_timeout_interval', YEAR_IN_SECONDS );
+		return Problem_Log::get_instance()->setting_int( 'wp_rest_cache_timeout_interval', YEAR_IN_SECONDS, 'WP_REST_CACHE_TIMEOUT_INTERVAL' );
 	}
 
 	/**
@@ -2048,7 +2048,7 @@ class Caching {
 	 * @return bool Whether or not a cron should be activated.
 	 */
 	public function should_regenerate() {
-		return defined( 'WP_REST_CACHE_REGENERATE' ) ? WP_REST_CACHE_REGENERATE : get_option( 'wp_rest_cache_regenerate', false ) === '1';
+		return Problem_Log::get_instance()->setting_bool( 'wp_rest_cache_regenerate', false, 'WP_REST_CACHE_REGENERATE' );
 	}
 
 	/**
@@ -2057,7 +2057,15 @@ class Caching {
 	 * @return string The interval key.
 	 */
 	public function get_regenerate_interval() {
-		return defined( 'WP_REST_CACHE_REGENERATE_INTERVAL' ) ? WP_REST_CACHE_REGENERATE_INTERVAL : get_option( 'wp_rest_cache_regenerate_interval', 'twicedaily' );
+		$interval = Problem_Log::get_instance()->setting_string( 'wp_rest_cache_regenerate_interval', 'twicedaily', 'WP_REST_CACHE_REGENERATE_INTERVAL' );
+		if ( 'twicedaily' !== $interval && ! isset( wp_get_schedules()[ $interval ] ) ) {
+			$location = defined( 'WP_REST_CACHE_REGENERATE_INTERVAL' ) ? 'WP_REST_CACHE_REGENERATE_INTERVAL' : 'wp_rest_cache_regenerate_interval';
+			Problem_Log::get_instance()->record( Problem_Log::SOURCE_SETTING, $location, 'schedule', $interval, Problem_Log::RESULT_DEFAULT );
+
+			return 'twicedaily';
+		}
+
+		return $interval;
 	}
 
 	/**
@@ -2066,7 +2074,7 @@ class Caching {
 	 * @return int Maximum nuber of caches.
 	 */
 	public function get_regenerate_number() {
-		return defined( 'WP_REST_CACHE_REGENERATE_NUMBER' ) ? WP_REST_CACHE_REGENERATE_NUMBER : get_option( 'wp_rest_cache_regenerate_number', 10 );
+		return Problem_Log::get_instance()->setting_int( 'wp_rest_cache_regenerate_number', 10, 'WP_REST_CACHE_REGENERATE_NUMBER' );
 	}
 
 	/**
@@ -2266,7 +2274,7 @@ class Caching {
 	 * @return bool Whether Memcache(d) is being used.
 	 */
 	public function get_memcache_used() {
-		return defined( 'WP_REST_CACHE_MEMCACHE_USED' ) ? true === WP_REST_CACHE_MEMCACHE_USED : '1' === get_option( 'wp_rest_cache_memcache_used', false );
+		return Problem_Log::get_instance()->setting_bool( 'wp_rest_cache_memcache_used', false, 'WP_REST_CACHE_MEMCACHE_USED' );
 	}
 
 	/**
@@ -2275,7 +2283,7 @@ class Caching {
 	 * @return string The list of global cacheable request headers.
 	 */
 	public function get_global_cacheable_request_headers() {
-		return defined( 'WP_REST_CACHE_GLOBAL_CACHEABLE_REQUEST_HEADERS' ) ? WP_REST_CACHE_GLOBAL_CACHEABLE_REQUEST_HEADERS : get_option( 'wp_rest_cache_global_cacheable_request_headers', '' );
+		return Problem_Log::get_instance()->setting_string( 'wp_rest_cache_global_cacheable_request_headers', '', 'WP_REST_CACHE_GLOBAL_CACHEABLE_REQUEST_HEADERS' );
 	}
 
 	/**

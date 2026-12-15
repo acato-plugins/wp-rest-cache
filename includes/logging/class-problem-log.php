@@ -526,6 +526,84 @@ class Problem_Log {
 	}
 
 	/**
+	 * Read an integer setting: the constant when it is defined, otherwise the option. The constant must be an integer;
+	 * the option may also hold the numeric string the settings page stores.
+	 *
+	 * @param string $option   The option name.
+	 * @param int    $fallback The default value.
+	 * @param string $constant The constant that overrides the option, if any.
+	 *
+	 * @return int The setting.
+	 */
+	public function setting_int( $option, $fallback, $constant = '' ) {
+		if ( '' !== $constant && defined( $constant ) ) {
+			return $this->expect_int( constant( $constant ), $fallback, self::SOURCE_SETTING, $constant );
+		}
+
+		$value = get_option( $option, $fallback );
+		if ( is_string( $value ) && is_numeric( trim( $value ) ) && (string) (int) trim( $value ) === trim( $value ) ) {
+			return (int) $value;
+		}
+
+		return $this->expect_int( $value, $fallback, self::SOURCE_SETTING, $option );
+	}
+
+	/**
+	 * Read a boolean setting: the constant when it is defined, otherwise the option. The constant must be a boolean;
+	 * the option may also hold what a checkbox or the plugin stores: '1', '0', '', 1 or 0.
+	 *
+	 * @param string $option   The option name.
+	 * @param bool   $fallback The default value.
+	 * @param string $constant The constant that overrides the option, if any.
+	 *
+	 * @return bool The setting.
+	 */
+	public function setting_bool( $option, $fallback, $constant = '' ) {
+		if ( '' !== $constant && defined( $constant ) ) {
+			return $this->expect_bool( constant( $constant ), $fallback, self::SOURCE_SETTING, $constant );
+		}
+
+		$value = get_option( $option, $fallback );
+		if ( in_array( $value, [ '1', 1 ], true ) ) {
+			return true;
+		}
+		if ( in_array( $value, [ '0', '', 0 ], true ) ) {
+			return false;
+		}
+
+		return $this->expect_bool( $value, $fallback, self::SOURCE_SETTING, $option );
+	}
+
+	/**
+	 * Read a string setting: the constant when it is defined, otherwise the option.
+	 *
+	 * @param string $option   The option name.
+	 * @param string $fallback The default value.
+	 * @param string $constant The constant that overrides the option, if any.
+	 *
+	 * @return string The setting.
+	 */
+	public function setting_string( $option, $fallback, $constant = '' ) {
+		if ( '' !== $constant && defined( $constant ) ) {
+			return $this->expect_string( constant( $constant ), $fallback, self::SOURCE_SETTING, $constant );
+		}
+
+		return $this->expect_string( get_option( $option, $fallback ), $fallback, self::SOURCE_SETTING, $option );
+	}
+
+	/**
+	 * Read an array setting (an option without a constant).
+	 *
+	 * @param string             $option   The option name.
+	 * @param array<mixed,mixed> $fallback The default value.
+	 *
+	 * @return array<mixed,mixed> The setting.
+	 */
+	public function setting_array( $option, $fallback ) {
+		return $this->expect_array( get_option( $option, $fallback ), $fallback, self::SOURCE_SETTING, $option );
+	}
+
+	/**
 	 * Apply a filter that must return an integer. A wrong value is cast or replaced by the unfiltered value, and
 	 * logged with the callback that returned it.
 	 *
