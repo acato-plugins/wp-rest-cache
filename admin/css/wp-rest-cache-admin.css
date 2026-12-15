@@ -2,3 +2,8 @@
 	content: '\f182';
 	top: 3px;
 }
+
+.wp-rest-cache-log-legend .dashicons,
+.wp-rest-cache-log td .dashicons {
+	vertical-align: text-bottom;
+}

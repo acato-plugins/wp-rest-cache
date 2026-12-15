@@ -8,6 +8,7 @@
  */
 
 use WP_Rest_Cache_Plugin\Includes\Caching\Caching;
+use WP_Rest_Cache_Plugin\Includes\Logging\Problem_Log;
 
 /**
  * @covers \WP_Rest_Cache_Plugin\Includes\Caching\Caching::update_database_structure
@@ -46,6 +47,8 @@ class Test_Caching_Upgrade_2026 extends WP_UnitTestCase {
 		$this->relations_table = "{$wpdb->prefix}wrc_relations";
 
 		$this->drop_tables();
+		// The versions tested here had no problem log table yet.
+		$wpdb->query( 'DROP TABLE IF EXISTS `' . Problem_Log::get_table_name() . '`' ); // phpcs:ignore WordPress.DB
 
 		// phpcs:disable WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery
 		$wpdb->query(
@@ -100,6 +103,9 @@ class Test_Caching_Upgrade_2026 extends WP_UnitTestCase {
 		$wpdb->delete( $wpdb->options, [ 'option_name' => Caching::SECURITY_FLUSH_OPTION ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		wp_cache_delete( Caching::SECURITY_FLUSH_OPTION, 'options' );
 		update_option( 'wp_rest_cache_database_version', Caching::DB_VERSION, false );
+		// Leave the log table for the next tests, also when the upgrade under test failed.
+		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+		dbDelta( Problem_Log::get_table_sql( Problem_Log::get_table_name() ) );
 		parent::tear_down();
 	}
 
@@ -470,6 +476,9 @@ class Test_Caching_Upgrade_2026 extends WP_UnitTestCase {
 		$this->assertSame( [ 'cache_id', 'object_id', 'object_type' ], $this->index_columns( $this->relations_table, 'PRIMARY' ) );
 		$this->assertSame( [ 'cache_id' ], $this->index_columns( $this->relations_table, 'cache_id' ) );
 		$this->assertSame( [ 'object_id', 'object_type' ], $this->index_columns( $this->relations_table, 'object' ) );
+
+		$this->assertSame( [ 'signature' ], $this->index_columns( Problem_Log::get_table_name(), 'signature' ) );
+		$this->assertSame( [ 'last_seen' ], $this->index_columns( Problem_Log::get_table_name(), 'last_seen' ) );
 	}
 
 	/**

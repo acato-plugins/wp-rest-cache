@@ -191,6 +191,12 @@ We are using the WordPress transient API, so as long as you are using a Redis Ob
 
 Yes, on WordPress 7.2 and newer, but only for callbacks that are added before the cached response is served. Cached responses are served by the WP REST Cache must-use plugin while the must-use plugins load, so add your callback in wp-config.php or in a must-use plugin whose file name sorts before `wp-rest-cache.php` (e.g. `aa-cors-methods.php`). A callback added in a later must-use plugin, a regular plugin or a theme is only applied to uncached responses. The filter gets a `WP_REST_Request` with the headers, method and route of the current request, but without its parameters.
 
+= What does the log show? =
+
+The log (Settings > WP REST Cache > Log) records problems with the values the plugin receives: a filter callback that returns the wrong type, a setting or `WP_REST_CACHE_*` constant with the wrong type, a method of the plugin called with a wrong argument, and failing database queries. The plugin keeps working with a corrected value (e.g. `'3600'` becomes `3600`) or the default, and the log shows where the problem came from, what was expected and received, and how often it happened.
+
+The log is off by default. On a single site an administrator turns it on in the Log tab; on a multisite a super admin turns it on for all sites at Network Admin > Settings > WP REST Cache log. Each problem is stored once with a counter, values are shortened and credentials masked, and entries are removed after 30 days (adjustable). Site Health warns when problems were logged in the last 7 days.
+
 = How can I report security bugs? =
 
 You can report security bugs through the Patchstack Vulnerability Disclosure Program. The Patchstack team helps validate, triage and handle any security vulnerabilities. [Report a security vulnerability.](https://patchstack.com/database/vdp/1307d9dc-155a-4a70-b80c-978a2832290f)

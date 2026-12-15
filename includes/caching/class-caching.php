@@ -11,6 +11,7 @@
 
 namespace WP_Rest_Cache_Plugin\Includes\Caching;
 
+use WP_Rest_Cache_Plugin\Includes\Logging\Problem_Log;
 use WP_Rest_Cache_Plugin\Includes\Util;
 
 /**
@@ -2507,7 +2508,7 @@ class Caching {
 
 		// Checking that the tables exist costs a query that no cache can save, so only do it on admin pages (e.g. after
 		// a database restore without the tables). Elsewhere a missing table makes every lookup a cache miss.
-		if ( self::DB_VERSION === $version && ( ! is_admin() || wp_doing_ajax() || $this->tables_exist() ) ) {
+		if ( self::DB_VERSION === $version && ( ! is_admin() || wp_doing_ajax() || $this->tables_exist( true ) ) ) {
 			return;
 		}
 
@@ -2570,15 +2571,19 @@ class Caching {
 	 * This runs on every request, so both tables are checked with a single query.
 	 *
 	 * @since 2026.4.6 Public, to check a site of a network before its caches are flushed.
+	 * @since 2026.4.6 $with_log, to also check the problem log table.
 	 *
-	 * @return bool True if both tables exist.
+	 * @param bool $with_log Also check the problem log table.
+	 *
+	 * @return bool True if both tables (and the log table, when asked) exist.
 	 */
-	public function tables_exist() {
+	public function tables_exist( $with_log = false ) {
 		global $wpdb;
 
 		$tables = $wpdb->get_col( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $wpdb->prefix . 'wrc_' ) . '%' ) );
 
-		return in_array( $this->db_table_caches, $tables, true ) && in_array( $this->db_table_relations, $tables, true );
+		return in_array( $this->db_table_caches, $tables, true ) && in_array( $this->db_table_relations, $tables, true )
+			&& ( ! $with_log || in_array( Problem_Log::get_table_name(), $tables, true ) );
 	}
 
 	/**
@@ -2808,6 +2813,18 @@ class Caching {
 
 			// dbDelta() doesn't report errors, e.g. a PRIMARY KEY it couldn't add because of duplicate relations.
 			if ( ! $this->has_primary_key( $this->db_table_relations ) || ! $this->refresh_upgrade_lock() ) {
+				return false;
+			}
+		}
+
+		$log_table = Problem_Log::get_table_name();
+		$query     = $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $log_table ) );
+		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+		if ( self::DB_VERSION !== $version || $log_table !== $wpdb->get_var( $query ) ) {
+			include_once ABSPATH . 'wp-admin/includes/upgrade.php';
+			dbDelta( Problem_Log::get_table_sql( $log_table ) );
+
+			if ( ! $this->refresh_upgrade_lock() ) {
 				return false;
 			}
 		}
