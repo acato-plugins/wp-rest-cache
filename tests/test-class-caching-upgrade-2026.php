@@ -83,6 +83,9 @@ class Test_Caching_Upgrade_2026 extends WP_UnitTestCase {
 
 		// A lock left behind by an earlier upgrade (see Caching_Test_Case::clean_plugin_tables()) would block this one.
 		$wpdb->delete( $wpdb->options, [ 'option_name' => Caching::UPGRADE_LOCK_OPTION ] );
+		$wpdb->delete( $wpdb->options, [ 'option_name' => Caching::SECURITY_FLUSH_OPTION ] );
+		wp_cache_delete( Caching::SECURITY_FLUSH_OPTION, 'options' );
+		wp_cache_delete( 'notoptions', 'options' );
 	}
 
 	/**
@@ -94,6 +97,8 @@ class Test_Caching_Upgrade_2026 extends WP_UnitTestCase {
 		$wpdb->query( "DELETE FROM `{$this->relations_table}`" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery
 		$wpdb->query( "DELETE FROM `{$this->caches_table}`" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery
 		$wpdb->delete( $wpdb->options, [ 'option_name' => Caching::UPGRADE_LOCK_OPTION ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$wpdb->delete( $wpdb->options, [ 'option_name' => Caching::SECURITY_FLUSH_OPTION ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		wp_cache_delete( Caching::SECURITY_FLUSH_OPTION, 'options' );
 		update_option( 'wp_rest_cache_database_version', Caching::DB_VERSION, false );
 		parent::tear_down();
 	}
@@ -295,6 +300,54 @@ class Test_Caching_Upgrade_2026 extends WP_UnitTestCase {
 		$this->assertSame( [], $this->index_columns( $this->relations_table, 'PRIMARY' ) );
 		$this->assertNotNull( $this->option_value( Caching::UPGRADE_LOCK_OPTION ), 'The lock should be kept after a failure' );
 		$this->assertSame( [], $this->leftover_tables() );
+	}
+
+	/**
+	 * When the relations rebuild fails, old caches that may hold responses meant for one visitor are still flushed,
+	 * instead of being served until the upgrade finally succeeds.
+	 */
+	public function test_a_failing_rebuild_still_flushes_caches_of_a_version_before_the_security_flush() {
+		global $wpdb;
+
+		$this->recreate_relations_without_primary_key();
+		$cache_id = $this->seed_cache_with_relation();
+		update_option( 'wp_rest_cache_database_version', '2026.4.3', false );
+
+		$rebuild_table = $this->relations_table . '_rebuild';
+		$fail          = function ( $query ) use ( $rebuild_table, $wpdb ) {
+			if ( 0 === strpos( ltrim( $query ), "CREATE TABLE `{$rebuild_table}`" ) ) {
+				return "SELECT * FROM `{$wpdb->prefix}wrc_no_such_table`";
+			}
+			return $query;
+		};
+		add_filter( 'query', $fail );
+		// The duplicates make dbDelta() fail to add the PRIMARY KEY as well.
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery
+		$wpdb->query( "INSERT INTO `{$this->relations_table}` VALUES (6041, '12', 'post'), (6041, '12', 'post')" );
+		$suppress = $wpdb->suppress_errors( true );
+
+		Caching::get_instance()->update_database_structure();
+
+		$wpdb->suppress_errors( $suppress );
+		remove_filter( 'query', $fail );
+
+		$this->assertSame( '2026.4.3', $this->option_value( 'wp_rest_cache_database_version' ), 'The upgrade itself failed' );
+		$this->assertSame( 1, strtotime( $this->column_value( $cache_id, 'expiration' ) ), 'The cache should be flushed anyway' );
+		$this->assertSame( Caching::SECURITY_FLUSH_VERSION, $this->option_value( Caching::SECURITY_FLUSH_OPTION ) );
+	}
+
+	/**
+	 * A retried upgrade doesn't flush all caches again once the security flush has run.
+	 */
+	public function test_the_security_flush_runs_only_once() {
+		update_option( Caching::SECURITY_FLUSH_OPTION, Caching::SECURITY_FLUSH_VERSION, false );
+		update_option( 'wp_rest_cache_database_version', '2026.4.3', false );
+		$cache_id = $this->seed_cache_with_relation();
+
+		Caching::get_instance()->update_database_structure();
+
+		$this->assertSame( Caching::DB_VERSION, get_option( 'wp_rest_cache_database_version' ) );
+		$this->assertSame( self::FAR_FUTURE, $this->column_value( $cache_id, 'expiration' ), 'The cache should not be flushed again' );
 	}
 
 	/**
