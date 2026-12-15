@@ -50,7 +50,7 @@ $wprc_datetime_format = get_option( 'date_format' ) . ' ' . get_option( 'time_fo
 	<p class="wprc-log-intro"><?php echo esc_html( Log_Admin::get_description() ); ?></p>
 
 	<div class="wprc-log-summary">
-		<div class="wprc-log-card">
+		<div class="wprc-log-stat">
 			<h2><?php esc_html_e( 'Status', 'wp-rest-cache' ); ?></h2>
 			<p class="wprc-log-figure">
 				<?php if ( $wprc_enabled ) : ?>
@@ -71,7 +71,7 @@ $wprc_datetime_format = get_option( 'date_format' ) . ' ' . get_option( 'time_fo
 				?>
 			</p>
 		</div>
-		<div class="wprc-log-card">
+		<div class="wprc-log-stat">
 			<h2><?php esc_html_e( 'Problems', 'wp-rest-cache' ); ?></h2>
 			<p class="wprc-log-figure"><?php echo esc_html( number_format_i18n( $wprc_total ) ); ?></p>
 			<p>
@@ -87,7 +87,7 @@ $wprc_datetime_format = get_option( 'date_format' ) . ' ' . get_option( 'time_fo
 				?>
 			</p>
 		</div>
-		<div class="wprc-log-card">
+		<div class="wprc-log-stat">
 			<h2><?php esc_html_e( 'Cleanup', 'wp-rest-cache' ); ?></h2>
 			<p class="wprc-log-figure">
 				<?php

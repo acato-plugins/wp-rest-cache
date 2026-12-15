@@ -11,35 +11,41 @@
 .wprc-log-summary {
 	display: grid;
 	grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
-	gap: 1rem;
-	margin-block: 1rem;
+	gap: 1lh;
+	margin-block: 1lh;
+	rule: 1px solid #c3c4c7;
 }
 
-.wprc-log-card {
-	background: #fff;
-	border: 1px solid #c3c4c7;
-	border-radius: 4px;
-	padding: 1rem 1.25rem;
-}
-
-.wprc-log-card h2 {
+.wprc-log-stat h2 {
 	margin: 0;
 	font-size: 0.8125rem;
 	font-weight: 600;
 	color: #50575e;
 }
 
-.wprc-log-card p {
+.wprc-log-stat p {
 	margin: 0.25rem 0 0;
 	color: #50575e;
 }
 
-.wprc-log-card .wprc-log-figure {
+.wprc-log-stat .wprc-log-figure {
 	margin-block: 0.5rem;
 	font-size: 1.75rem;
 	font-weight: 600;
 	line-height: 1.2;
 	color: #1d2327;
+}
+
+/* Without gap decorations: a border on the start of every item but the first, half a line from the text. */
+@supports not (rule: 1px solid) {
+	.wprc-log-summary {
+		column-gap: 0.5lh;
+	}
+
+	.wprc-log-stat + .wprc-log-stat {
+		padding-inline-start: 0.5lh;
+		border-inline-start: 1px solid #c3c4c7;
+	}
 }
 
 .wprc-log-badge {
