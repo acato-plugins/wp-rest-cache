@@ -96,8 +96,8 @@ class Test_Caching_Upgrade_Lock extends Caching_Test_Case {
 	}
 
 	/**
-	 * An upgrade that dies half-way through the flush doesn't store the new version, so the next request runs it again
-	 * and finishes it.
+	 * An upgrade that dies half-way through the flush doesn't store the new version and leaves its lock behind, so the
+	 * request after the lock has gone stale runs it again and finishes it.
 	 */
 	public function test_an_upgrade_that_dies_half_way_is_retried() {
 		global $wpdb;
@@ -125,13 +125,90 @@ class Test_Caching_Upgrade_Lock extends Caching_Test_Case {
 
 		$this->assertSame( '2026.4.3', $this->database_version(), 'The version should not be stored before the upgrade finished' );
 		$this->assertNotExpired( $ids[2], 'Precondition: the flush stopped half-way' );
+		$this->assertNotNull( $this->lock_value(), 'The lock of the request that died should be left behind' );
 
+		$this->age_lock();
 		Caching::get_instance()->update_database_structure();
 
 		$this->assertSame( Caching::DB_VERSION, $this->database_version() );
 		foreach ( $ids as $id ) {
 			$this->assertExpired( $id );
 		}
+		$this->assertNull( $this->lock_value() );
+	}
+
+	/**
+	 * Data provider: database versions whose upgrade ends with a flush of all caches, one for each flush.
+	 *
+	 * @return array<string,array<int,string>>
+	 */
+	public function provide_versions_with_a_flush() {
+		return [
+			'the 2026.4.0 flush (from 2026.1.0)' => [ '2026.1.0' ],
+			'the 2026.4.3 flush (from 2026.4.0)' => [ '2026.4.0' ],
+			'the 2026.4.5 flush (from 2026.4.3)' => [ '2026.4.3' ],
+		];
+	}
+
+	/**
+	 * A flush that fails doesn't store the version and keeps the lock, so the following requests don't run the failing
+	 * upgrade again. Once the lock has gone stale, the upgrade is retried.
+	 *
+	 * @dataProvider provide_versions_with_a_flush
+	 *
+	 * @param string $version The database version before the upgrade.
+	 */
+	public function test_a_failing_flush_is_retried_only_after_the_lock_timeout( $version ) {
+		global $wpdb;
+
+		update_option( 'wp_rest_cache_database_version', $version, false );
+		$cache_id = $this->insert_cache();
+
+		$flushes = 0;
+		$fail    = function ( $query ) use ( &$flushes, $wpdb ) {
+			if ( 0 === strpos( ltrim( $query ), "UPDATE `{$wpdb->prefix}wrc_caches`" ) ) {
+				++$flushes;
+				return "SELECT * FROM `{$wpdb->prefix}wrc_no_such_table`";
+			}
+			return $query;
+		};
+		add_filter( 'query', $fail );
+		$suppress = $wpdb->suppress_errors( true );
+
+		Caching::get_instance()->update_database_structure();
+
+		$this->assertSame( 1, $flushes, 'Precondition: the flush ran and failed' );
+		$this->assertSame( $version, $this->database_version(), 'A failed upgrade should not store the version' );
+		$lock = $this->lock_value();
+		$this->assertNotNull( $lock, 'The lock should be kept after a failure' );
+
+		// The next request leaves the upgrade alone while the lock is fresh.
+		Caching::get_instance()->update_database_structure();
+
+		$wpdb->suppress_errors( $suppress );
+		remove_filter( 'query', $fail );
+
+		$this->assertSame( 1, $flushes, 'The failing upgrade should not run again before the lock timeout' );
+		$this->assertSame( $lock, $this->lock_value() );
+
+		$this->age_lock();
+		Caching::get_instance()->update_database_structure();
+
+		$this->assertSame( Caching::DB_VERSION, $this->database_version() );
+		$this->assertExpired( $cache_id );
+		$this->assertNull( $this->lock_value() );
+	}
+
+	/**
+	 * A lock with an empty value doesn't block the upgrade forever: it counts as stale and is taken over.
+	 */
+	public function test_takes_over_a_lock_with_an_empty_value() {
+		update_option( 'wp_rest_cache_database_version', '2026.4.5', false );
+		$this->insert_lock( '' );
+
+		Caching::get_instance()->update_database_structure();
+
+		$this->assertSame( Caching::DB_VERSION, $this->database_version() );
 		$this->assertNull( $this->lock_value() );
 	}
 
@@ -211,7 +288,7 @@ class Test_Caching_Upgrade_Lock extends Caching_Test_Case {
 	/**
 	 * Insert the upgrade lock as if another request holds it.
 	 *
-	 * @param int $time The time the lock was taken.
+	 * @param int|string $time The time the lock was taken, or any other lock value.
 	 *
 	 * @return void
 	 */
@@ -224,6 +301,20 @@ class Test_Caching_Upgrade_Lock extends Caching_Test_Case {
 				'option_value' => (string) $time,
 				'autoload'     => 'no',
 			]
+		);
+	}
+
+	/**
+	 * Make the current lock older than the timeout, as if it was taken long ago.
+	 *
+	 * @return void
+	 */
+	private function age_lock() {
+		global $wpdb;
+		$wpdb->update( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$wpdb->options,
+			[ 'option_value' => ( time() - Caching::UPGRADE_LOCK_TIMEOUT - 1 ) . '|aged' ],
+			[ 'option_name' => Caching::UPGRADE_LOCK_OPTION ]
 		);
 	}
 

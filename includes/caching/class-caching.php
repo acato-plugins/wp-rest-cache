@@ -2075,6 +2075,7 @@ class Caching {
 			return;
 		}
 
+		$finished = false;
 		try {
 			// Another request may have finished the upgrade in the meantime, so don't trust a cached option value.
 			$uncached_version = $this->get_database_version_uncached();
@@ -2083,13 +2084,41 @@ class Caching {
 				wp_cache_delete( 'wp_rest_cache_database_version', 'options' );
 			}
 
-			// The version is only stored once every step has finished. If this request dies or loses the lock before
-			// that, the next request runs the whole upgrade again (each step can safely run twice).
-			if ( $this->run_database_upgrade( $uncached_version ) && self::DB_VERSION !== $uncached_version && $this->refresh_upgrade_lock() ) {
+			// The version is only stored once every step has finished. If a step fails, or this request dies or loses
+			// the lock before that, the upgrade runs again later (each step can safely run twice).
+			$finished = $this->run_database_upgrade( $uncached_version );
+			if ( ! $finished ) {
+				$this->handle_failed_upgrade();
+			} elseif ( self::DB_VERSION !== $uncached_version && $this->refresh_upgrade_lock() ) {
 				update_option( 'wp_rest_cache_database_version', self::DB_VERSION, false );
 			}
 		} finally {
-			$this->release_upgrade_lock();
+			if ( $finished ) {
+				$this->release_upgrade_lock();
+			} else {
+				// Keep the lock: the next attempt then waits UPGRADE_LOCK_TIMEOUT seconds, instead of every request
+				// running the failing upgrade again.
+				$this->upgrade_lock_value = null;
+			}
+		}
+	}
+
+	/**
+	 * Handle an upgrade that didn't finish: restart the wait for the next attempt and log the failure. If another
+	 * request has taken over the lock, the upgrade didn't fail but is that request's job now.
+	 *
+	 * @return void
+	 */
+	private function handle_failed_upgrade() {
+		if ( ! $this->refresh_upgrade_lock() ) {
+			return;
+		}
+
+		if ( defined( 'WP_DEBUG' ) && WP_DEBUG ) {
+			// translators: %d: The number of minutes until the upgrade is retried.
+			$message = sprintf( __( 'WP REST Cache: The database upgrade failed, it will be retried in %d minutes.', 'wp-rest-cache' ), (int) ( self::UPGRADE_LOCK_TIMEOUT / MINUTE_IN_SECONDS ) );
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+			error_log( $message );
 		}
 	}
 
@@ -2152,13 +2181,19 @@ class Caching {
 			return true;
 		}
 
-		$locked_at = $wpdb->get_var(
+		// get_col() rather than get_var(): get_var() returns null for an empty value too, which would block the upgrade
+		// forever. An empty (or otherwise invalid) value counts as stale.
+		$locked_at = $wpdb->get_col(
 			$wpdb->prepare(
 				"SELECT `option_value` FROM `{$wpdb->options}` WHERE `option_name` = %s LIMIT 1",
 				self::UPGRADE_LOCK_OPTION
 			)
 		);
-		if ( is_null( $locked_at ) || (int) $locked_at > $now - self::UPGRADE_LOCK_TIMEOUT ) {
+		if ( ! $locked_at ) {
+			return false;
+		}
+		$locked_at = (string) $locked_at[0];
+		if ( (int) $locked_at > $now - self::UPGRADE_LOCK_TIMEOUT ) {
 			return false;
 		}
 
@@ -2305,8 +2340,15 @@ class Caching {
 		if ( self::DB_VERSION !== $version || $this->db_table_relations !== $current_db_version ) {
 			include_once ABSPATH . 'wp-admin/includes/upgrade.php';
 
-			if ( $this->db_table_relations === $current_db_version && ! $this->has_primary_key( $this->db_table_relations ) ) {
-				$this->rebuild_relations_table();
+			if ( $this->db_table_relations === $current_db_version ) {
+				if ( ! $this->has_primary_key( $this->db_table_relations ) ) {
+					// If the rebuild fails, dbDelta() below can still add the PRIMARY KEY when there are no duplicates.
+					// Whether the table has it in the end is checked after dbDelta().
+					$this->rebuild_relations_table();
+				} elseif ( ! $this->finish_relations_rebuild() ) {
+					// A rebuild that was stopped between the swap and the end left the old table behind.
+					return false;
+				}
 
 				if ( ! $this->refresh_upgrade_lock() ) {
 					return false;
@@ -2315,7 +2357,8 @@ class Caching {
 
 			dbDelta( $this->get_relations_table_sql( $this->db_table_relations ) );
 
-			if ( ! $this->refresh_upgrade_lock() ) {
+			// dbDelta() doesn't report errors, e.g. a PRIMARY KEY it couldn't add because of duplicate relations.
+			if ( ! $this->has_primary_key( $this->db_table_relations ) || ! $this->refresh_upgrade_lock() ) {
 				return false;
 			}
 		}
@@ -2378,7 +2421,8 @@ class Caching {
 	 * a new table that has the PRIMARY KEY (INSERT IGNORE skips the duplicates), which then atomically replaces the old
 	 * table. Relations inserted into the old table between the copy and the swap are copied once more after the swap.
 	 *
-	 * @return void
+	 * @return bool True if the relations table has been replaced, false on a database error or when the upgrade lock
+	 *              was lost.
 	 */
 	private function rebuild_relations_table() {
 		global $wpdb;
@@ -2391,31 +2435,59 @@ class Caching {
 		$wpdb->query( "DROP TABLE IF EXISTS `{$rebuild_table}`, `{$old_table}`" );
 
 		if ( false === $wpdb->query( $this->get_relations_table_sql( $rebuild_table ) ) ) {
-			return;
+			return false;
 		}
 
 		$copied = $wpdb->query(
 			"INSERT IGNORE INTO `{$rebuild_table}` ( `cache_id`, `object_id`, `object_type` )
 			SELECT `cache_id`, `object_id`, `object_type` FROM `{$this->db_table_relations}`"
 		);
-		if ( false === $copied ) {
+
+		// Don't swap the tables if the copy failed, or another request has taken over the upgrade during the copy.
+		if ( false === $copied || ! $this->refresh_upgrade_lock() ) {
 			$wpdb->query( "DROP TABLE IF EXISTS `{$rebuild_table}`" );
-			return;
+			return false;
 		}
 
 		if ( false === $wpdb->query( "RENAME TABLE `{$this->db_table_relations}` TO `{$old_table}`, `{$rebuild_table}` TO `{$this->db_table_relations}`" ) ) {
 			$wpdb->query( "DROP TABLE IF EXISTS `{$rebuild_table}`" );
-			return;
+			return false;
+		}
+		// phpcs:enable
+
+		return $this->finish_relations_rebuild();
+	}
+
+	/**
+	 * Finish a rebuild of the relations table after the swap: copy the relations written to the old table between the
+	 * copy and the swap (the others are skipped as duplicates), then drop the old table. Also finishes a rebuild that was
+	 * stopped after the swap. Does nothing if there is no old table.
+	 *
+	 * @return bool True if there is no old table (anymore), false on a database error.
+	 */
+	private function finish_relations_rebuild() {
+		global $wpdb;
+
+		$rebuild_table = $this->db_table_relations . '_rebuild';
+		$old_table     = $this->db_table_relations . '_old';
+
+		if ( $old_table !== $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $old_table ) ) ) ) {
+			return true;
 		}
 
-		// Relations written to the old table between the copy and the swap; the others are skipped as duplicates.
-		$wpdb->query(
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.DirectDatabaseQuery.SchemaChange
+		$copied = $wpdb->query(
 			"INSERT IGNORE INTO `{$this->db_table_relations}` ( `cache_id`, `object_id`, `object_type` )
 			SELECT `cache_id`, `object_id`, `object_type` FROM `{$old_table}`"
 		);
+		if ( false === $copied ) {
+			return false;
+		}
 
-		$wpdb->query( "DROP TABLE IF EXISTS `{$old_table}`" );
+		$wpdb->query( "DROP TABLE IF EXISTS `{$old_table}`, `{$rebuild_table}`" );
 		// phpcs:enable
+
+		return true;
 	}
 
 	/**

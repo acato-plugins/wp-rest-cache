@@ -93,6 +93,7 @@ class Test_Caching_Upgrade_2026 extends WP_UnitTestCase {
 		global $wpdb;
 		$wpdb->query( "DELETE FROM `{$this->relations_table}`" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery
 		$wpdb->query( "DELETE FROM `{$this->caches_table}`" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery
+		$wpdb->delete( $wpdb->options, [ 'option_name' => Caching::UPGRADE_LOCK_OPTION ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		update_option( 'wp_rest_cache_database_version', Caching::DB_VERSION, false );
 		parent::tear_down();
 	}
@@ -264,6 +265,121 @@ class Test_Caching_Upgrade_2026 extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A rebuild that fails, rather than dies, doesn't store the version and keeps the lock, so it is retried later
+	 * instead of on every request, and leaves no temporary tables behind.
+	 */
+	public function test_a_failing_rebuild_does_not_store_the_version() {
+		global $wpdb;
+
+		$this->recreate_relations_without_primary_key();
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery
+		$wpdb->query( "INSERT INTO `{$this->relations_table}` VALUES (6041, '12', 'post'), (6041, '12', 'post')" );
+		update_option( 'wp_rest_cache_database_version', '2026.4.5', false );
+
+		$rebuild_table = $this->relations_table . '_rebuild';
+		$fail          = function ( $query ) use ( $rebuild_table, $wpdb ) {
+			if ( 0 === strpos( ltrim( $query ), "CREATE TABLE `{$rebuild_table}`" ) ) {
+				return "SELECT * FROM `{$wpdb->prefix}wrc_no_such_table`";
+			}
+			return $query;
+		};
+		add_filter( 'query', $fail );
+		$suppress = $wpdb->suppress_errors( true );
+
+		Caching::get_instance()->update_database_structure();
+
+		$wpdb->suppress_errors( $suppress );
+		remove_filter( 'query', $fail );
+
+		$this->assertSame( '2026.4.5', $this->option_value( 'wp_rest_cache_database_version' ), 'A failed rebuild should not store the version' );
+		$this->assertSame( [], $this->index_columns( $this->relations_table, 'PRIMARY' ) );
+		$this->assertNotNull( $this->option_value( Caching::UPGRADE_LOCK_OPTION ), 'The lock should be kept after a failure' );
+		$this->assertSame( [], $this->leftover_tables() );
+	}
+
+	/**
+	 * A rebuild doesn't swap the tables once another request has taken over the upgrade during the copy.
+	 */
+	public function test_the_rebuild_stops_when_the_lock_is_lost_during_the_copy() {
+		global $wpdb;
+
+		$this->recreate_relations_without_primary_key();
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery
+		$wpdb->query( "INSERT INTO `{$this->relations_table}` VALUES (6041, '12', 'post')" );
+		update_option( 'wp_rest_cache_database_version', '2026.4.5', false );
+
+		$rebuild_table = $this->relations_table . '_rebuild';
+		$take_over     = function ( $query ) use ( $rebuild_table, $wpdb, &$take_over ) {
+			if ( 0 === strpos( ltrim( $query ), "INSERT IGNORE INTO `{$rebuild_table}`" ) ) {
+				remove_filter( 'query', $take_over );
+				$wpdb->update( $wpdb->options, [ 'option_value' => 'other request' ], [ 'option_name' => Caching::UPGRADE_LOCK_OPTION ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			}
+			return $query;
+		};
+		add_filter( 'query', $take_over );
+
+		Caching::get_instance()->update_database_structure();
+		remove_filter( 'query', $take_over );
+
+		$this->assertSame( '2026.4.5', $this->option_value( 'wp_rest_cache_database_version' ) );
+		$this->assertSame( [], $this->index_columns( $this->relations_table, 'PRIMARY' ), 'The tables should not be swapped' );
+		$this->assertSame( 'other request', $this->option_value( Caching::UPGRADE_LOCK_OPTION ) );
+		$this->assertSame( [], $this->leftover_tables() );
+	}
+
+	/**
+	 * An old relations table left behind by a rebuild that was stopped after the swap is merged and dropped.
+	 */
+	public function test_an_old_table_left_behind_by_a_stopped_rebuild_is_merged_and_dropped() {
+		global $wpdb;
+
+		$old_table = $this->relations_table . '_old';
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery
+		$wpdb->query( "INSERT INTO `{$this->relations_table}` VALUES (6041, '12', 'post')" );
+		$wpdb->query( "CREATE TABLE `{$old_table}` ( `cache_id` BIGINT(20) NOT NULL, `object_id` VARCHAR(100) NOT NULL, `object_type` VARCHAR(50) NOT NULL )" );
+		$wpdb->query( "INSERT INTO `{$old_table}` VALUES (6041, '12', 'post'), (6041, '12', 'post'), (6042, '13', 'post')" );
+		// phpcs:enable
+		update_option( 'wp_rest_cache_database_version', '2026.4.5', false );
+
+		Caching::get_instance()->update_database_structure();
+
+		$this->assertSame( Caching::DB_VERSION, get_option( 'wp_rest_cache_database_version' ) );
+		$this->assert_current_schema();
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery
+		$rows = $wpdb->get_results( "SELECT cache_id, object_id, object_type FROM `{$this->relations_table}` ORDER BY cache_id", ARRAY_A );
+		$this->assertSame(
+			[
+				[ 'cache_id' => '6041', 'object_id' => '12', 'object_type' => 'post' ],
+				[ 'cache_id' => '6042', 'object_id' => '13', 'object_type' => 'post' ],
+			],
+			$rows
+		);
+		$this->assertSame( [], $this->leftover_tables() );
+	}
+
+	/**
+	 * Get the temporary tables of a relations rebuild that still exist.
+	 *
+	 * @return array<int,string> The table names.
+	 */
+	private function leftover_tables() {
+		global $wpdb;
+		return $wpdb->get_col( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $this->relations_table . '_' ) . '%' ) );
+	}
+
+	/**
+	 * Get an option value straight from the database, bypassing the option cache.
+	 *
+	 * @param string $name The option name.
+	 *
+	 * @return string|null The option value, or null if the option doesn't exist.
+	 */
+	private function option_value( $name ) {
+		global $wpdb;
+		return $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	}
+
+	/**
 	 * Replace the relations table with one without a PRIMARY KEY, as left behind by a failed 2026.1.0 upgrade.
 	 *
 	 * @return void
@@ -394,7 +510,7 @@ class Test_Caching_Upgrade_2026 extends WP_UnitTestCase {
 	 */
 	private function drop_tables() {
 		global $wpdb;
-		$wpdb->query( "DROP TABLE IF EXISTS `{$this->relations_table}`" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery
+		$wpdb->query( "DROP TABLE IF EXISTS `{$this->relations_table}`, `{$this->relations_table}_rebuild`, `{$this->relations_table}_old`" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery
 		$wpdb->query( "DROP TABLE IF EXISTS `{$this->caches_table}`" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery
 	}
 }
