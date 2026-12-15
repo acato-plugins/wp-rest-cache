@@ -145,7 +145,8 @@ class Endpoint_Api {
 
 		// remove subsite path from request_uri.
 		if ( is_multisite() ) {
-			$path = get_blog_details()->path;
+			$site = get_site();
+			$path = $site ? $site->path : '';
 			if ( ! empty( $path ) && '/' !== $path && str_starts_with( $request_uri, $path ) ) {
 				$request_uri = substr( $request_uri, strlen( untrailingslashit( $path ) ) );
 			}
@@ -1008,12 +1009,54 @@ class Endpoint_Api {
 	}
 
 	/**
+	 * The options read for every request (by the Must-Use plugin, before the cache is served).
+	 *
+	 * @var string[]
+	 */
+	const AUTOLOAD_OPTIONS = [
+		'wp_rest_cache_allowed_endpoints',
+		'wp_rest_cache_disallowed_endpoints',
+		'wp_rest_cache_rest_prefix',
+		'wp_rest_cache_cacheable_request_headers',
+		'wp_rest_cache_allowed_request_methods',
+		'wp_rest_cache_uncached_parameters',
+		'wp_rest_cache_database_version',
+	];
+
+	/**
+	 * The version of the AUTOLOAD_OPTIONS list, raise it when an option is added.
+	 *
+	 * @var int
+	 */
+	const AUTOLOAD_OPTIONS_VERSION = 1;
+
+	/**
+	 * Autoload the options read for every request, so they cost no query of their own. Up to 2026.4.5 they were stored
+	 * without autoload, this switches existing sites over once.
+	 *
+	 * @return void
+	 */
+	private function autoload_options() {
+		if ( (int) get_option( 'wp_rest_cache_autoload_options_version', 0 ) >= self::AUTOLOAD_OPTIONS_VERSION ) {
+			return;
+		}
+
+		wp_set_option_autoload_values( array_fill_keys( self::AUTOLOAD_OPTIONS, true ) );
+
+		// An option that was never saved costs a query on every request to find out it doesn't exist.
+		add_option( 'wp_rest_cache_global_cacheable_request_headers', '', '', true );
+		update_option( 'wp_rest_cache_autoload_options_version', self::AUTOLOAD_OPTIONS_VERSION, true );
+	}
+
+	/**
 	 * Re-save the options if they have changed. We need them as options since we are going to use them early in the
 	 * WordPress process even before several hooks are fired.
 	 *
 	 * @return void
 	 */
 	public function save_options() {
+		$this->autoload_options();
+
 		$original_allowed_endpoints    = get_option( 'wp_rest_cache_allowed_endpoints', [] );
 		$item_allowed_endpoints        = get_option( 'wp_rest_cache_item_allowed_endpoints', [] );
 		$original_disallowed_endpoints = get_option( 'wp_rest_cache_disallowed_endpoints', [] );
@@ -1029,7 +1072,7 @@ class Endpoint_Api {
 		 */
 		$allowed_endpoints = apply_filters( 'wp_rest_cache/allowed_endpoints', $item_allowed_endpoints );
 		if ( $original_allowed_endpoints !== $allowed_endpoints ) {
-			update_option( 'wp_rest_cache_allowed_endpoints', $allowed_endpoints, false );
+			update_option( 'wp_rest_cache_allowed_endpoints', $allowed_endpoints, true );
 		}
 
 		/**
@@ -1043,13 +1086,13 @@ class Endpoint_Api {
 		 */
 		$disallowed_endpoints = apply_filters( 'wp_rest_cache/disallowed_endpoints', $original_disallowed_endpoints );
 		if ( $original_disallowed_endpoints !== $disallowed_endpoints ) {
-			update_option( 'wp_rest_cache_disallowed_endpoints', $disallowed_endpoints, false );
+			update_option( 'wp_rest_cache_disallowed_endpoints', $disallowed_endpoints, true );
 		}
 
 		$original_rest_prefix = get_option( 'wp_rest_cache_rest_prefix' );
 		$rest_prefix          = rest_get_url_prefix();
 		if ( $original_rest_prefix !== $rest_prefix ) {
-			update_option( 'wp_rest_cache_rest_prefix', $rest_prefix, false );
+			update_option( 'wp_rest_cache_rest_prefix', $rest_prefix, true );
 		}
 
 		$original_cacheable_request_headers = get_option( 'wp_rest_cache_cacheable_request_headers', [] );
@@ -1065,7 +1108,7 @@ class Endpoint_Api {
 		 */
 		$cacheable_request_headers = apply_filters( 'wp_rest_cache/cacheable_request_headers', $original_cacheable_request_headers );
 		if ( $original_cacheable_request_headers !== $cacheable_request_headers ) {
-			update_option( 'wp_rest_cache_cacheable_request_headers', $cacheable_request_headers, false );
+			update_option( 'wp_rest_cache_cacheable_request_headers', $cacheable_request_headers, true );
 		}
 
 		$original_allowed_request_methods = get_option( 'wp_rest_cache_allowed_request_methods', [ 'GET' ] );
@@ -1081,7 +1124,7 @@ class Endpoint_Api {
 		 */
 		$allowed_request_methods = apply_filters( 'wp_rest_cache/allowed_request_methods', $original_allowed_request_methods );
 		if ( $original_allowed_request_methods !== $allowed_request_methods ) {
-			update_option( 'wp_rest_cache_allowed_request_methods', $allowed_request_methods, false );
+			update_option( 'wp_rest_cache_allowed_request_methods', $allowed_request_methods, true );
 		}
 
 		$original_uncached_parameters = get_option( 'wp_rest_cache_uncached_parameters', [] );
@@ -1097,7 +1140,7 @@ class Endpoint_Api {
 		 */
 		$uncached_parameters = apply_filters( 'wp_rest_cache/uncached_parameters', $original_uncached_parameters );
 		if ( $original_uncached_parameters !== $uncached_parameters ) {
-			update_option( 'wp_rest_cache_uncached_parameters', $uncached_parameters, false );
+			update_option( 'wp_rest_cache_uncached_parameters', $uncached_parameters, true );
 		}
 
 		$original_cache_hit_recording = get_option( 'wp_rest_cache_hit_recording', true );

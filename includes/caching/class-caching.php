@@ -154,19 +154,35 @@ class Caching {
 	 * @return mixed The cache item.
 	 */
 	public function get_cache( $cache_key ) {
-		$expiration = $this->get_cache_expiration( $cache_key ) ?? '';
-		if ( 1 === strtotime( $expiration ) ) {
+		$cache = get_transient( $this->transient_key( $cache_key ) );
+		if ( ! $cache ) {
+			return $cache;
+		}
+
+		$cache_hit_recording = get_option( 'wp_rest_cache_hit_recording', true );
+		$hit_counter         = Hit_Counter::get_instance();
+
+		// Without a persistent object cache, one query checks that the cache wasn't flushed and counts the hit.
+		if ( $cache_hit_recording && ! $hit_counter->is_enabled() ) {
+			$hit = $this->register_cache_hit( $cache_key );
+
+			// No hit means there is no row, the cache was flushed, or a database error.
+			return $hit ? $cache : false;
+		}
+
+		$expiration = $this->get_cache_expiration( $cache_key );
+		if ( null !== $expiration && 1 === strtotime( $expiration ) ) {
 			return false;
 		}
-		$cache = get_transient( $this->transient_key( $cache_key ) );
-		if ( $cache ) {
-			$cache_hit_recording = get_option( 'wp_rest_cache_hit_recording', true );
-			if ( $cache_hit_recording ) {
-				$hit = $this->register_cache_hit( $cache_key );
-				if ( false === $hit || 0 === $hit ) {
-					// Weird situation where there is a transient but nothing in the cache tables. Return no cache.
-					$cache = false;
-				}
+
+		if ( $cache_hit_recording ) {
+			if ( null === $expiration ) {
+				// Weird situation where there is a transient but nothing in the cache tables. Return no cache.
+				return false;
+			}
+
+			if ( ! $hit_counter->count( $cache_key ) ) {
+				$this->register_cache_hit( $cache_key );
 			}
 		}
 
@@ -1287,13 +1303,15 @@ class Caching {
 	private function register_cache_hit( $cache_key ) {
 		global $wpdb;
 
+		// A flushed cache is not a hit.
 		$sql =
 			"UPDATE `{$this->db_table_caches}`
                 SET `cache_hits` = `cache_hits` + 1
-                WHERE `cache_key` = %s";
+                WHERE `cache_key` = %s
+                AND `expiration` <> %s";
 
 		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-		return $wpdb->query( $wpdb->prepare( $sql, $cache_key ) );
+		return $wpdb->query( $wpdb->prepare( $sql, $cache_key, date_i18n( 'Y-m-d H:i:s', 1 ) ) );
 	}
 
 	/**
@@ -2065,7 +2083,9 @@ class Caching {
 
 		$version = get_option( 'wp_rest_cache_database_version' );
 
-		if ( self::DB_VERSION === $version && $this->tables_exist() ) {
+		// Checking that the tables exist costs a query that no cache can save, so only do it on admin pages (e.g. after
+		// a database restore without the tables). Elsewhere a missing table makes every lookup a cache miss.
+		if ( self::DB_VERSION === $version && ( ! is_admin() || wp_doing_ajax() || $this->tables_exist() ) ) {
 			return;
 		}
 
@@ -2090,7 +2110,7 @@ class Caching {
 			if ( ! $finished ) {
 				$this->handle_failed_upgrade();
 			} elseif ( self::DB_VERSION !== $uncached_version && $this->refresh_upgrade_lock() ) {
-				update_option( 'wp_rest_cache_database_version', self::DB_VERSION, false );
+				update_option( 'wp_rest_cache_database_version', self::DB_VERSION, true );
 			}
 		} finally {
 			if ( $finished ) {

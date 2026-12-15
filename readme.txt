@@ -1,7 +1,7 @@
 === WP REST Cache ===
 Contributors: acato, rockfire, yoeridekker
 Tags: cache, wp-rest-api, api, rest, rest cache
-Requires at least: 4.7
+Requires at least: 6.4
 Tested up to: 7.2
 Requires PHP: 7.0
 Stable tag: 2026.4.5

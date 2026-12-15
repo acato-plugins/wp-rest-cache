@@ -16,7 +16,7 @@
  * Text Domain:       wp-rest-cache
  * License:           GPLv3
  * License URI:       http://www.gnu.org/licenses/gpl.html
- * Requires at least: 4.7
+ * Requires at least: 6.4
  * Requires PHP:      7.0
  */
 
