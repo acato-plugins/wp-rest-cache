@@ -30,6 +30,7 @@ class Test_Caching_Updated_Meta extends Caching_Test_Case {
 	}
 
 	public function test_default_behavior_does_not_flush_caches() {
+		$this->delete_related_calls = [];
 		Caching::get_instance()->updated_post_meta( 1, 42, 'meta_key', 'value' );
 
 		$this->assertSame( [], $this->delete_related_calls );
@@ -39,6 +40,7 @@ class Test_Caching_Updated_Meta extends Caching_Test_Case {
 		add_filter( 'wp_rest_cache/flush_on_meta_update', '__return_true' );
 		$post_id = self::factory()->post->create( [ 'post_type' => 'post' ] );
 
+		$this->delete_related_calls = [];
 		Caching::get_instance()->updated_post_meta( 1, $post_id, 'meta_key', 'value' );
 
 		$this->assertSame( [ [ $post_id, 'post' ] ], $this->delete_related_calls );
@@ -51,6 +53,7 @@ class Test_Caching_Updated_Meta extends Caching_Test_Case {
 		);
 		$post_id = self::factory()->post->create();
 
+		$this->delete_related_calls = [];
 		Caching::get_instance()->updated_post_meta( 1, $post_id, 'meta_key', 'value' );
 
 		$this->assertSame( [], $this->delete_related_calls );
@@ -68,6 +71,7 @@ class Test_Caching_Updated_Meta extends Caching_Test_Case {
 			6
 		);
 
+		$this->delete_related_calls = [];
 		Caching::get_instance()->updated_post_meta( 17, 42, 'my_key', 'my_value' );
 
 		$this->assertSame(
@@ -83,6 +87,7 @@ class Test_Caching_Updated_Meta extends Caching_Test_Case {
 		);
 		$post_id = self::factory()->post->create();
 
+		$this->delete_related_calls = [];
 		Caching::get_instance()->updated_post_meta( 1, $post_id, 'special_key', 'value' );
 
 		$this->assertSame( [ [ $post_id, 'post' ] ], $this->delete_related_calls );
@@ -96,6 +101,7 @@ class Test_Caching_Updated_Meta extends Caching_Test_Case {
 		);
 		$post_id = self::factory()->post->create();
 
+		$this->delete_related_calls = [];
 		Caching::get_instance()->updated_post_meta( 1, $post_id, 'quiet_key', 'value' );
 
 		$this->assertSame( [], $this->delete_related_calls );
@@ -112,6 +118,7 @@ class Test_Caching_Updated_Meta extends Caching_Test_Case {
 		);
 
 		$post_id = self::factory()->post->create();
+		$this->delete_related_calls = [];
 		Caching::get_instance()->updated_post_meta( 1, $post_id, 'key_b', 'value' );
 
 		$this->assertFalse( $fired_for_a );
@@ -129,6 +136,7 @@ class Test_Caching_Updated_Meta extends Caching_Test_Case {
 			4
 		);
 
+		$this->delete_related_calls = [];
 		Caching::get_instance()->updated_post_meta( 17, 42, 'test_key', 'value' );
 
 		$this->assertSame( [ false, 17, 42, 'value' ], $captured );
@@ -139,6 +147,7 @@ class Test_Caching_Updated_Meta extends Caching_Test_Case {
 		register_post_type( 'wprc_custom', [ 'public' => true ] );
 		$post_id = self::factory()->post->create( [ 'post_type' => 'wprc_custom' ] );
 
+		$this->delete_related_calls = [];
 		Caching::get_instance()->updated_post_meta( 1, $post_id, 'k', 'v' );
 
 		$this->assertSame( [ [ $post_id, 'wprc_custom' ] ], $this->delete_related_calls );
@@ -150,6 +159,7 @@ class Test_Caching_Updated_Meta extends Caching_Test_Case {
 		add_filter( 'wp_rest_cache/flush_on_meta_update', '__return_true' );
 		$term_id = self::factory()->category->create();
 
+		$this->delete_related_calls = [];
 		Caching::get_instance()->updated_term_meta( 1, $term_id, 'k', 'v' );
 
 		$this->assertSame( [ [ $term_id, 'category' ] ], $this->delete_related_calls );
@@ -159,6 +169,7 @@ class Test_Caching_Updated_Meta extends Caching_Test_Case {
 		add_filter( 'wp_rest_cache/flush_on_meta_update', '__return_true' );
 		$user_id = self::factory()->user->create();
 
+		$this->delete_related_calls = [];
 		Caching::get_instance()->updated_user_meta( 1, $user_id, 'k', 'v' );
 
 		$this->assertSame( [ [ $user_id, 'user' ] ], $this->delete_related_calls );
@@ -169,6 +180,7 @@ class Test_Caching_Updated_Meta extends Caching_Test_Case {
 		$post_id    = self::factory()->post->create();
 		$comment_id = self::factory()->comment->create( [ 'comment_post_ID' => $post_id ] );
 
+		$this->delete_related_calls = [];
 		Caching::get_instance()->updated_comment_meta( 1, $comment_id, 'k', 'v' );
 
 		$this->assertSame( [ [ $comment_id, 'comment' ] ], $this->delete_related_calls );

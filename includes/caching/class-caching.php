@@ -714,6 +714,11 @@ class Caching {
 		 */
 		do_action( 'wp_rest_cache/pre_delete_related_caches_batch', $ids, $object_type );
 
+		foreach ( $ids as $id ) {
+			/** This action is documented in includes/caching/class-caching.php::delete_related_caches(). */
+			do_action( 'wp_rest_cache/pre_delete_related_caches', $id, $object_type );
+		}
+
 		$placeholders = implode( ',', array_fill( 0, count( $ids ), '%s' ) );
 
 		$sql = "UPDATE `{$this->db_table_caches}` AS `c`
@@ -811,6 +816,55 @@ class Caching {
 	 */
 	public function delete_comment_type_related_caches() {
 		$this->delete_object_type_caches( 'comment' );
+	}
+
+	/**
+	 * Fired upon WordPress 'transition_comment_status' hook. When a comment is approved or unapproved, delete all
+	 * related caches for this comment and all non-single endpoint caches for comments. Moving a comment to or from the
+	 * spam or trash is handled by the dedicated hooks.
+	 *
+	 * @since 2026.4.6
+	 *
+	 * @param int|string  $new_status The new comment status.
+	 * @param int|string  $old_status The old comment status.
+	 * @param \WP_Comment $comment    The comment.
+	 *
+	 * @return void
+	 */
+	public function transition_comment_status( $new_status, $old_status, $comment ) {
+		$statuses = [ 'approved', 'unapproved' ];
+		if ( $new_status === $old_status
+			|| ! in_array( $new_status, $statuses, true )
+			|| ! in_array( $old_status, $statuses, true )
+			|| ! $comment instanceof \WP_Comment
+		) {
+			return;
+		}
+
+		$this->delete_related_caches( (int) $comment->comment_ID, 'comment' );
+		$this->delete_object_type_caches( 'comment' );
+	}
+
+	/**
+	 * Fired upon WordPress 'deleted_{$meta_type}_meta' hooks. Delete all related caches if the meta update should
+	 * flush caches.
+	 *
+	 * @since 2026.4.6
+	 *
+	 * @param array<int,int>|int $meta_ids    The IDs of the deleted metadata entries.
+	 * @param int                $object_id   ID of the object metadata is for.
+	 * @param string             $meta_key    Metadata key.
+	 * @param mixed              $_meta_value Metadata value.
+	 *
+	 * @return void
+	 */
+	public function deleted_meta( $meta_ids, $object_id, $meta_key, $_meta_value ) {
+		if ( ! preg_match( '/^deleted_(post|term|user|comment)_meta$/', (string) current_filter(), $matches ) ) {
+			return;
+		}
+
+		$meta_id = is_array( $meta_ids ) ? (int) reset( $meta_ids ) : (int) $meta_ids;
+		$this->updated_meta( $matches[1], $meta_id, (int) $object_id, (string) $meta_key, $_meta_value );
 	}
 
 	/**
@@ -1157,7 +1211,7 @@ class Caching {
 	 *
 	 * @param string $cache_key The cache key.
 	 *
-	 * @return array<string,mixed> The cache row data.
+	 * @return array<string,mixed>|null The cache row data, or null if there is no cache row.
 	 */
 	private function get_cache_row( $cache_key ) {
 		global $wpdb;
@@ -1452,6 +1506,13 @@ class Caching {
 		// Force data to be an array.
 		$data['data'] = json_decode( wp_json_encode( $data['data'] ), true );
 
+		// A scalar response (e.g. a string, number or boolean) holds no objects.
+		if ( ! is_array( $data['data'] ) ) {
+			$this->is_single = false;
+
+			return 'unknown';
+		}
+
 		if ( array_key_exists( 'id', $data['data'] ) ) {
 			$this->is_single = true;
 			if ( array_key_exists( 'type', $data['data'] ) ) {
@@ -1566,10 +1627,10 @@ class Caching {
 		$prepare_args[] = $api_type;
 		$prepare_args[] = false;
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended,WordPress.Security.NonceVerification.Missing -- read-only search filter from the list table form.
-		$search = isset( $_POST['s'] ) ? filter_var( $_POST['s'], FILTER_SANITIZE_FULL_SPECIAL_CHARS ) : null;
+		$search = isset( $_POST['s'] ) ? sanitize_text_field( wp_unslash( $_POST['s'] ) ) : null;
 		if ( ! $search ) {
 			// phpcs:ignore WordPress.Security.NonceVerification.Recommended,WordPress.Security.NonceVerification.Missing
-			$search = isset( $_GET['s'] ) ? filter_var( $_GET['s'], FILTER_SANITIZE_FULL_SPECIAL_CHARS ) : null;
+			$search = isset( $_GET['s'] ) ? sanitize_text_field( wp_unslash( $_GET['s'] ) ) : null;
 		}
 
 		if ( ! empty( $search ) ) {
@@ -1651,7 +1712,8 @@ class Caching {
 		if ( $calculated ) {
 			$timeout_interval = $this->get_timeout_interval();
 			$timeout          = $timeout * $timeout_interval;
-			if ( $this->get_memcache_used() ) {
+			// A timeout of 0 means the cache never expires, also with Memcache (where it would otherwise expire now).
+			if ( $timeout > 0 && $this->get_memcache_used() ) {
 				$timeout += time();
 			}
 		}
@@ -1965,8 +2027,10 @@ class Caching {
 		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 		$remaining = $wpdb->get_var( $wpdb->prepare( $sql, date_i18n( 'Y-m-d H:i:s', 1 ), 0 ) );
 
-		if ( $remaining ) {
-			$this->schedule_cleanup();
+		// Always continue through the cron: with immediate deletion, calling schedule_cleanup() here would recurse
+		// until the whole backlog is cleaned up in this one request.
+		if ( $remaining && ! wp_next_scheduled( 'wp_rest_cache_cleanup_deleted_caches' ) ) {
+			wp_schedule_single_event( time() + 5 * MINUTE_IN_SECONDS, 'wp_rest_cache_cleanup_deleted_caches' );
 		}
 	}
 
@@ -1979,6 +2043,36 @@ class Caching {
 		if ( ! wp_next_scheduled( 'wp_rest_cache_purge_stale_caches' ) ) {
 			wp_schedule_event( time() + HOUR_IN_SECONDS, 'daily', 'wp_rest_cache_purge_stale_caches' );
 		}
+	}
+
+	/**
+	 * Make sure the regenerate cron is scheduled with the right interval when regeneration is enabled (also through
+	 * the WP_REST_CACHE_REGENERATE constant), and unscheduled when it is disabled.
+	 *
+	 * @since 2026.4.6
+	 *
+	 * @return void
+	 */
+	public function schedule_regenerate_cron() {
+		$event = wp_get_scheduled_event( 'wp_rest_cache_regenerate_cron' );
+
+		if ( ! $this->should_regenerate() ) {
+			if ( $event ) {
+				wp_clear_scheduled_hook( 'wp_rest_cache_regenerate_cron' );
+			}
+
+			return;
+		}
+
+		$interval = $this->get_regenerate_interval();
+		if ( $event && $event->schedule === $interval ) {
+			return;
+		}
+
+		if ( $event ) {
+			wp_clear_scheduled_hook( 'wp_rest_cache_regenerate_cron' );
+		}
+		wp_schedule_event( time(), $interval, 'wp_rest_cache_regenerate_cron' );
 	}
 
 	/**
@@ -2526,13 +2620,18 @@ class Caching {
 	 * @return void
 	 */
 	private function upgrade_2019_4_0() {
-		$nr_of_item_caches = $this->get_record_count( 'item' );
-		for ( $count = 0; $count * 100 < $nr_of_item_caches; $count++ ) {
-			$item_caches = $this->get_api_data( 'item', 100, $count + 1 );
-			foreach ( $item_caches as $item_cache ) {
-				$this->delete_cache( $item_cache['cache_key'], true );
+		global $wpdb;
+
+		// Each batch deletes the rows it selected, so always take the first batch (no offset, which would skip rows).
+		$sql = "SELECT `cache_key` FROM `{$this->db_table_caches}` WHERE `cache_type` = %s LIMIT 100";
+		do {
+			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+			$cache_keys = $wpdb->get_col( $wpdb->prepare( $sql, 'item' ) );
+			foreach ( $cache_keys as $cache_key ) {
+				$this->delete_cache( $cache_key, true );
 			}
-		}
+			$batch_size = count( $cache_keys );
+		} while ( 100 === $batch_size );
 	}
 
 	/**

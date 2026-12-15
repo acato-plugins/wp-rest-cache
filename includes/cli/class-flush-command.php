@@ -68,6 +68,10 @@ class Flush_Command extends \WP_CLI_Command {
 			$nr_of_flushed = $caching->delete_related_caches( $related, $object_type, false, $delete );
 		}
 
+		if ( false === $nr_of_flushed ) {
+			\WP_CLI::error( __( 'The caches could not be flushed because of a database error.', 'wp-rest-cache' ) );
+		}
+
 		\WP_CLI::success(
 			sprintf(
 				// translators: %1$s: Type of action Deleted|Flushed, %2$d: Number of flushed/deleted caches.

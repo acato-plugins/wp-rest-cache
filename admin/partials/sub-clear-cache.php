@@ -117,6 +117,10 @@ if ( isset( $_REQUEST['wp_rest_cache_nonce'] ) && wp_verify_nonce( sanitize_key(
 						if (response.percentage < 100) {
 							process(page + 1);
 						}
+					},
+					error: function (xhr) {
+						progressbar.progressbar("value", 0);
+						progressLabel.text(xhr.responseJSON && xhr.responseJSON.data ? xhr.responseJSON.data : '<?php echo esc_js( __( 'The caches could not be cleared.', 'wp-rest-cache' ) ); ?>');
 					}
 				})
 			}
