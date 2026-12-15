@@ -878,8 +878,8 @@ class Endpoint_Api {
 			$path        = (string) wp_parse_url( (string) $this->request_uri, PHP_URL_PATH );
 			$position    = strpos( $path, $rest_prefix );
 			if ( false !== $position ) {
-				// Keep the slash the route starts with.
-				$route = substr( $path, $position + strlen( $rest_prefix ) - 1 );
+				// Keep the slash the route starts with, and decode it as core does.
+				$route = rawurldecode( substr( $path, $position + strlen( $rest_prefix ) - 1 ) );
 			}
 		}
 		$route = untrailingslashit( $route );

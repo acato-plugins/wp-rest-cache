@@ -110,11 +110,26 @@ class Test_Endpoint_Api_Cors extends Caching_Test_Case {
 		add_filter(
 			'rest_allowed_cors_methods',
 			function () {
-				return [ 'GET', "POST\r\nX-Injected: 1", 'NOT VALID', 5 ];
+				return [ 'GET', 'X-Injected:1', 'B@D', 'GET', 5 ];
 			}
 		);
 
 		$this->assertSame( [ 'GET' ], $this->get_methods() );
+	}
+
+	public function test_a_method_with_a_line_break_cannot_inject_a_header() {
+		add_filter(
+			'rest_allowed_cors_methods',
+			function () {
+				return [ "POST\r\nX-Injected: 1" ];
+			}
+		);
+
+		foreach ( $this->get_methods() as $method ) {
+			$this->assertStringNotContainsString( ':', $method );
+			$this->assertStringNotContainsString( "\r", $method );
+			$this->assertStringNotContainsString( "\n", $method );
+		}
 	}
 
 	public function test_the_filter_gets_a_request_with_the_method_and_route_of_the_current_request() {
@@ -141,6 +156,12 @@ class Test_Endpoint_Api_Cors extends Caching_Test_Case {
 		$_GET['rest_route'] = '/wp/v2/pages/';
 
 		$this->assertSame( '/wp/v2/pages', $this->invoke_private( $this->api, 'get_rest_route', [] ) );
+	}
+
+	public function test_the_route_is_url_decoded() {
+		$this->set_private_property( $this->api, 'request_uri', '/wp-json/wp/v2/posts/%31' );
+
+		$this->assertSame( '/wp/v2/posts/1', $this->invoke_private( $this->api, 'get_rest_route', [] ) );
 	}
 
 	public function test_the_route_of_the_rest_index_is_a_slash() {
