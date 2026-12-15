@@ -28,7 +28,7 @@ class Test_Log_Admin extends Caching_Test_Case {
 		global $wpdb;
 
 		$this->log_admin = new Log_Admin();
-		$wpdb->query( 'DELETE FROM `' . Problem_Log::get_table_name() . '`' ); // phpcs:ignore WordPress.DB
+		$wpdb->query( 'DELETE FROM `' . Problem_Log::get_table_name() . '`' ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.DirectDatabaseQuery -- Test cleanup.
 		delete_option( Problem_Log::ENABLED_OPTION );
 		$this->set_private_property( Problem_Log::get_instance(), 'written', [] );
 	}
@@ -59,7 +59,7 @@ class Test_Log_Admin extends Caching_Test_Case {
 				'expected'   => 'int',
 				'received'   => 'string',
 				'sample'     => '<b>3600</b>',
-				'message'    => 'Cast to int.',
+				'message'    => Problem_Log::RESULT_CAST,
 				'caller'     => 'my_timeout()',
 				'first_seen' => $seen,
 				'last_seen'  => $seen,
@@ -126,10 +126,12 @@ class Test_Log_Admin extends Caching_Test_Case {
 	public function test_the_tab_says_the_log_is_off_and_offers_the_switch() {
 		$html = $this->render_tab();
 
-		$this->assertStringContainsString( 'The log is off.', $html );
+		$this->assertStringContainsString( 'wprc-log-badge--off', $html );
+		$this->assertStringContainsString( 'The log is off', $html );
 		$this->assertStringContainsString( 'name="' . Problem_Log::ENABLED_OPTION . '"', $html );
-		$this->assertStringContainsString( 'Entries are kept for 30 days; older entries are removed every day around 03:00.', $html );
-		$this->assertStringContainsString( 'No problems were logged.', $html );
+		$this->assertStringContainsString( '<details class="wprc-log-settings" open>', $html, 'The settings are open while the log is off' );
+		$this->assertStringContainsString( 'Entries are kept for 30 days; older entries are removed every day at ' . Log_Admin::format_time( '03:00' ) . '.', $html );
+		$this->assertStringNotContainsString( 'wprc-log-table', $html );
 	}
 
 	public function test_the_tab_shows_entries_with_the_legend_and_clear_button() {
@@ -138,7 +140,8 @@ class Test_Log_Admin extends Caching_Test_Case {
 
 		$html = $this->render_tab();
 
-		$this->assertStringNotContainsString( 'The log is off.', $html );
+		$this->assertStringContainsString( 'wprc-log-badge--on', $html );
+		$this->assertStringContainsString( 'wprc-log-table', $html );
 		$this->assertStringContainsString( 'wp_rest_cache/timeout', $html );
 		$this->assertStringContainsString( 'my_timeout()', $html );
 		$this->assertStringContainsString( '&lt;b&gt;3600&lt;/b&gt;', $html, 'Samples are escaped' );
@@ -152,7 +155,43 @@ class Test_Log_Admin extends Caching_Test_Case {
 		update_option( Problem_Log::RETENTION_OPTION, 7 );
 		update_option( Problem_Log::FREQUENCY_OPTION, 'monthly' );
 
-		$this->assertStringContainsString( 'Entries are kept for 7 days; older entries are removed on the 1st of every month around 03:00.', $this->render_tab() );
+		$this->assertStringContainsString( 'Entries are kept for 7 days; older entries are removed on the 1st of every month at ' . Log_Admin::format_time( '03:00' ) . '.', $this->render_tab() );
+		update_option( 'time_format', 'H:i' );
+		$this->assertStringContainsString( 'every Sunday at 03:00', Log_Admin::get_cleanup_text( 7, 'weekly', '03:00' ), 'In the site\'s time format' );
+	}
+
+	public function test_the_tab_says_no_problems_were_logged_when_on_and_empty() {
+		update_option( Problem_Log::ENABLED_OPTION, '1' );
+
+		$html = $this->render_tab();
+
+		$this->assertStringContainsString( 'No problems logged', $html );
+		$this->assertStringContainsString( '<details class="wprc-log-settings" >', $html, 'The settings are collapsed while the log is on' );
+	}
+
+	public function test_the_tab_filters_entries_by_source() {
+		global $wpdb;
+		$this->insert_entry();
+		$wpdb->insert( // phpcs:ignore WordPress.DB
+			Problem_Log::get_table_name(),
+			[
+				'signature'  => md5( 'db' ),
+				'source'     => Problem_Log::SOURCE_DATABASE,
+				'location'   => 'SELECT broken',
+				'expected'   => 'success',
+				'received'   => 'string',
+				'first_seen' => gmdate( 'Y-m-d H:i:s' ),
+				'last_seen'  => gmdate( 'Y-m-d H:i:s' ),
+			]
+		);
+		$_GET['source'] = 'database';
+
+		$html = $this->render_tab();
+		unset( $_GET['source'] );
+
+		$this->assertStringContainsString( 'SELECT broken', $html );
+		$this->assertStringNotContainsString( '<code>wp_rest_cache/timeout</code>', $html );
+		$this->assertMatchesRegularExpression( '/class="current" aria-current="page">\s*Database/', $html );
 	}
 
 	public function test_clear_log_removes_the_entries_and_redirects() {
@@ -197,6 +236,36 @@ class Test_Log_Admin extends Caching_Test_Case {
 		}
 	}
 
+	public function test_messages_are_translated_when_shown() {
+		$this->assertSame( 'Converted to the expected type.', Log_Admin::describe_message( Problem_Log::RESULT_CAST ) );
+		$this->assertSame( 'The default value was used.', Log_Admin::describe_message( Problem_Log::RESULT_DEFAULT ) );
+		$this->assertSame( "Table 'x' doesn't exist", Log_Admin::describe_message( "Table 'x' doesn't exist" ) );
+		$this->assertStringContainsString( 'Converted to the expected type.', ( function () {
+			update_option( Problem_Log::ENABLED_OPTION, '1' );
+			$this->insert_entry();
+			return $this->render_tab();
+		} )() );
+	}
+
+	public function test_the_cleanup_is_only_scheduled_on_admin_loads_while_the_log_is_on() {
+		wp_unschedule_hook( Problem_Log::CRON_HOOK );
+
+		$this->log_admin->maybe_schedule_cleanup();
+		$this->assertFalse( Problem_Log::get_instance()->get_next_scheduled_cleanup() );
+
+		update_option( Problem_Log::ENABLED_OPTION, '1' );
+		$this->log_admin->maybe_schedule_cleanup();
+		$this->assertNotFalse( Problem_Log::get_instance()->get_next_scheduled_cleanup() );
+	}
+
+	public function test_the_network_settings_cannot_be_saved_on_a_single_site() {
+		wp_set_current_user( self::factory()->user->create( [ 'role' => 'administrator' ] ) );
+		$_REQUEST['_wpnonce'] = wp_create_nonce( Log_Admin::NETWORK_ACTION );
+
+		$this->expectException( WPDieException::class );
+		$this->log_admin->save_network_settings();
+	}
+
 	public function test_site_health_says_the_log_is_off() {
 		$result = $this->log_admin->site_health_test();
 
@@ -220,6 +289,7 @@ class Test_Log_Admin extends Caching_Test_Case {
 		$result = $this->log_admin->site_health_test();
 
 		$this->assertSame( 'recommended', $result['status'], 'Also when the log was turned off since' );
+		$this->assertStringContainsString( 'turned off since', $result['description'] );
 		$this->assertSame( 'WP REST Cache logged 1 problem in the last 7 days', $result['label'] );
 		$this->assertStringContainsString( 'sub=log', $result['actions'] );
 	}

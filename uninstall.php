@@ -13,21 +13,11 @@ if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
 	exit;
 }
 
-/**
- * Remove the problem log of the current site: its table and its scheduled cleanup.
- *
- * @return void
- */
-function wp_rest_cache_uninstall_log() {
-	global $wpdb;
+// The plugin isn't loaded during uninstall: load its classes, so the names below come from one place.
+require_once __DIR__ . '/includes/class-autoloader.php';
+spl_autoload_register( [ '\WP_Rest_Cache_Plugin\Includes\Autoloader', 'autoload' ] );
 
-	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.SchemaChange,WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
-	$wpdb->query( 'DROP TABLE IF EXISTS `' . esc_sql( $wpdb->prefix . 'wrc_log' ) . '`' );
-	wp_unschedule_hook( 'wp_rest_cache_cleanup_log' );
-}
-
-$wp_rest_cache_log_options = [ 'wp_rest_cache_log_enabled', 'wp_rest_cache_log_retention', 'wp_rest_cache_log_cleanup_frequency' ];
-
+// Remove the problem log: its table and scheduled cleanup on every site, and its settings.
 if ( is_multisite() ) {
 	foreach ( get_sites(
 		[
@@ -36,15 +26,10 @@ if ( is_multisite() ) {
 		]
 	) as $wp_rest_cache_site_id ) {
 		switch_to_blog( (int) $wp_rest_cache_site_id );
-		wp_rest_cache_uninstall_log();
+		\WP_Rest_Cache_Plugin\Includes\Logging\Problem_Log::uninstall_site();
 		restore_current_blog();
 	}
-	foreach ( $wp_rest_cache_log_options as $wp_rest_cache_option ) {
-		delete_site_option( $wp_rest_cache_option );
-	}
 } else {
-	wp_rest_cache_uninstall_log();
-	foreach ( $wp_rest_cache_log_options as $wp_rest_cache_option ) {
-		delete_option( $wp_rest_cache_option );
-	}
+	\WP_Rest_Cache_Plugin\Includes\Logging\Problem_Log::uninstall_site();
 }
+\WP_Rest_Cache_Plugin\Includes\Logging\Problem_Log::uninstall_settings();

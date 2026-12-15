@@ -113,6 +113,37 @@ class Test_Problem_Log_Multisite extends WP_UnitTestCase {
 		$this->assertSame( 0, (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM `' . $main . '` WHERE `location` = %s', 'wp_rest_cache/timeout' ) ) ); // phpcs:ignore WordPress.DB
 	}
 
+	public function test_a_super_admin_can_change_the_network_settings_from_the_log_tab() {
+		$user_id = self::factory()->user->create();
+		grant_super_admin( $user_id );
+		wp_set_current_user( $user_id );
+
+		ob_start();
+		include dirname( __DIR__, 2 ) . '/admin/partials/sub-log.php';
+		$html = (string) ob_get_clean();
+
+		$this->assertStringContainsString( 'value="' . Log_Admin::NETWORK_ACTION . '"', $html );
+		$this->assertStringContainsString( 'name="enabled"', $html );
+		$this->assertStringNotContainsString( 'ask your network administrator', $html );
+		$this->assertNotFalse( has_action( 'admin_post_' . Log_Admin::NETWORK_ACTION ), 'Saved through admin-post.php when the plugin is not network-activated' );
+	}
+
+	public function test_a_problem_is_logged_once_per_request_on_each_site() {
+		update_site_option( Problem_Log::ENABLED_OPTION, '1' );
+		$site_id = self::factory()->blog->create();
+		$log     = Problem_Log::get_instance();
+		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+
+		$log->record( Problem_Log::SOURCE_FILTER, 'wp_rest_cache/per_site', 'int', 'x' );
+		switch_to_blog( $site_id );
+		dbDelta( Problem_Log::get_table_sql( Problem_Log::get_table_name() ) );
+		$log->record( Problem_Log::SOURCE_FILTER, 'wp_rest_cache/per_site', 'int', 'x' );
+		$site_count = $log->count_entries();
+		restore_current_blog();
+
+		$this->assertSame( 1, $site_count, 'The same problem in the same request is logged on the other site too' );
+	}
+
 	public function test_the_tab_points_site_admins_to_the_network_administrator() {
 		ob_start();
 		include dirname( __DIR__, 2 ) . '/admin/partials/sub-log.php';

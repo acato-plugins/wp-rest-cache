@@ -27,7 +27,7 @@ class Test_Problem_Log extends Caching_Test_Case {
 		global $wpdb;
 
 		$this->log = Problem_Log::get_instance();
-		$wpdb->query( 'DELETE FROM `' . Problem_Log::get_table_name() . '`' ); // phpcs:ignore WordPress.DB
+		$wpdb->query( 'DELETE FROM `' . Problem_Log::get_table_name() . '`' ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.DirectDatabaseQuery -- Test cleanup.
 		delete_option( Problem_Log::ENABLED_OPTION );
 		delete_option( Problem_Log::RETENTION_OPTION );
 		delete_option( Problem_Log::FREQUENCY_OPTION );
@@ -108,7 +108,7 @@ class Test_Problem_Log extends Caching_Test_Case {
 		$this->assertSame( 'int', $rows[0]->expected );
 		$this->assertSame( 'string', $rows[0]->received );
 		$this->assertSame( '3600', $rows[0]->sample );
-		$this->assertSame( 'Cast to int.', $rows[0]->message );
+		$this->assertSame( Problem_Log::RESULT_CAST, $rows[0]->message, 'A code, translated when shown' );
 		$this->assertSame( 'my_plugin_timeout()', $rows[0]->caller );
 		$this->assertSame( '1', $rows[0]->count );
 	}
@@ -175,7 +175,7 @@ class Test_Problem_Log extends Caching_Test_Case {
 		$row = $this->rows()[0];
 		$this->assertSame( 'array', $row->received );
 		$this->assertSame( '[1,2]', $row->sample );
-		$this->assertSame( 'The default value was used.', $row->message );
+		$this->assertSame( Problem_Log::RESULT_DEFAULT, $row->message );
 	}
 
 	public function test_credentials_are_masked_in_the_sample() {
@@ -219,7 +219,11 @@ class Test_Problem_Log extends Caching_Test_Case {
 		global $wpdb;
 		update_option( Problem_Log::ENABLED_OPTION, '1' );
 		$table = Problem_Log::get_table_name();
-		$break = function ( $query ) use ( $table ) {
+		$tried = false;
+		$break = function ( $query ) use ( $table, &$tried ) {
+			if ( false !== strpos( $query, "`{$table}`" ) ) {
+				$tried = true;
+			}
 			return str_replace( "`{$table}`", "`{$table}_missing`", $query );
 		};
 		add_filter( 'query', $break );
@@ -228,7 +232,8 @@ class Test_Problem_Log extends Caching_Test_Case {
 
 		remove_filter( 'query', $break );
 		$this->assertSame( 42, $value );
-		$this->assertNotSame( '', $wpdb->last_error, 'The write failed' );
+		$this->assertTrue( $tried, 'The write was tried' );
+		$this->assertSame( '', $wpdb->last_error, 'The log\'s own error is not left behind for the caller' );
 		$this->assertSame( [], $this->rows() );
 		$this->assertFalse( $this->get_private_property( $this->log, 'writing' ) );
 	}
@@ -258,10 +263,11 @@ class Test_Problem_Log extends Caching_Test_Case {
 		$this->insert_row_seen( 'old', 31 );
 		$this->insert_row_seen( 'recent', 29 );
 
-		$this->log->cleanup( 'daily' );
+		update_option( Problem_Log::ENABLED_OPTION, '1' );
+		$this->log->cleanup();
 
 		$this->assertSame( [ 'recent' ], wp_list_pluck( $this->rows(), 'location' ) );
-		$this->assertNotFalse( wp_next_scheduled( Problem_Log::CRON_HOOK, [ 'daily' ] ), 'The next run is scheduled' );
+		$this->assertNotFalse( wp_next_scheduled( Problem_Log::CRON_HOOK, [ 'daily', '03:00' ] ), 'The next run is scheduled' );
 	}
 
 	public function test_the_cleanup_uses_the_retention_setting() {
@@ -303,25 +309,84 @@ class Test_Problem_Log extends Caching_Test_Case {
 
 	public function test_changing_the_frequency_reschedules_the_cleanup() {
 		$this->log->schedule_cleanup();
-		$this->assertNotFalse( wp_next_scheduled( Problem_Log::CRON_HOOK, [ 'daily' ] ) );
+		$this->assertNotFalse( wp_next_scheduled( Problem_Log::CRON_HOOK, [ 'daily', '03:00' ] ) );
 
 		// The settings page saves the option; Log_Admin reschedules on update_option_*.
 		update_option( Problem_Log::FREQUENCY_OPTION, 'weekly' );
 
-		$this->assertFalse( wp_next_scheduled( Problem_Log::CRON_HOOK, [ 'daily' ] ) );
-		$next = wp_next_scheduled( Problem_Log::CRON_HOOK, [ 'weekly' ] );
+		$this->assertFalse( wp_next_scheduled( Problem_Log::CRON_HOOK, [ 'daily', '03:00' ] ) );
+		$next = wp_next_scheduled( Problem_Log::CRON_HOOK, [ 'weekly', '03:00' ] );
 		$this->assertNotFalse( $next );
 		$this->assertSame( '0', wp_date( 'w', $next ), 'On a Sunday' );
 		$this->assertSame( '03:00', wp_date( 'H:i', $next ) );
 	}
 
+	public function test_the_cleanup_time_can_be_filtered() {
+		add_filter(
+			'wp_rest_cache/log_cleanup_time',
+			function () {
+				return '4:30';
+			}
+		);
+
+		$this->log->schedule_cleanup();
+
+		$next = wp_next_scheduled( Problem_Log::CRON_HOOK, [ 'daily', '04:30' ] );
+		$this->assertNotFalse( $next );
+		$this->assertSame( '04:30', wp_date( 'H:i', $next ) );
+	}
+
+	public function test_a_changed_cleanup_time_reschedules_the_cleanup() {
+		$this->log->schedule_cleanup();
+		add_filter(
+			'wp_rest_cache/log_cleanup_time',
+			function () {
+				return '22:15';
+			}
+		);
+
+		$this->log->schedule_cleanup();
+
+		$this->assertFalse( wp_next_scheduled( Problem_Log::CRON_HOOK, [ 'daily', '03:00' ] ) );
+		$this->assertSame( '22:15', wp_date( 'H:i', $this->log->get_next_scheduled_cleanup() ) );
+	}
+
+	public function test_an_invalid_cleanup_time_falls_back_to_three_and_is_logged() {
+		update_option( Problem_Log::ENABLED_OPTION, '1' );
+		add_filter(
+			'wp_rest_cache/log_cleanup_time',
+			function () {
+				return '25:00';
+			}
+		);
+
+		$this->assertSame( '03:00', $this->log->get_cleanup_time() );
+		$row = $this->rows()[0];
+		$this->assertSame( 'wp_rest_cache/log_cleanup_time', $row->location );
+		$this->assertSame( 'HH:MM', $row->expected );
+		$this->assertSame( '25:00', $row->sample );
+	}
+
+	public function test_entries_can_be_listed_and_counted_per_source() {
+		update_option( Problem_Log::ENABLED_OPTION, '1' );
+		$this->log->record( Problem_Log::SOURCE_FILTER, 'a', 'int', 'x' );
+		$this->log->record( Problem_Log::SOURCE_FILTER, 'b', 'int', 'x' );
+		$this->log->record( Problem_Log::SOURCE_DATABASE, 'c', 'success', 'x' );
+
+		$counts = $this->log->count_entries_by_source();
+		$this->assertSame( 2, $counts['filter'] );
+		$this->assertSame( 1, $counts['database'] );
+		$this->assertSame( [ 'c' ], wp_list_pluck( $this->log->get_entries( 10, 1, Problem_Log::SOURCE_DATABASE ), 'location' ) );
+		$this->assertCount( 3, $this->log->get_entries( 10 ) );
+	}
+
 	public function test_scheduling_without_a_change_keeps_the_event() {
 		$this->log->schedule_cleanup();
-		$first = wp_next_scheduled( Problem_Log::CRON_HOOK, [ 'daily' ] );
+		$first = wp_next_scheduled( Problem_Log::CRON_HOOK, [ 'daily', '03:00' ] );
 
 		$this->log->schedule_cleanup();
 
-		$this->assertSame( $first, wp_next_scheduled( Problem_Log::CRON_HOOK, [ 'daily' ] ) );
+		$this->assertSame( $first, wp_next_scheduled( Problem_Log::CRON_HOOK, [ 'daily', '03:00' ] ) );
 	}
 
 	public function test_a_new_problem_schedules_the_cleanup() {
@@ -329,11 +394,137 @@ class Test_Problem_Log extends Caching_Test_Case {
 
 		$this->log->record( Problem_Log::SOURCE_FILTER, 'wp_rest_cache/timeout', 'int', 'x' );
 
-		$this->assertNotFalse( wp_next_scheduled( Problem_Log::CRON_HOOK, [ 'daily' ] ) );
+		$this->assertNotFalse( wp_next_scheduled( Problem_Log::CRON_HOOK, [ 'daily', '03:00' ] ) );
 	}
 
 	public function test_the_cleanup_runs_on_its_cron_hook() {
 		$this->assertNotFalse( has_action( Problem_Log::CRON_HOOK, [ $this->log, 'cleanup' ] ) );
+	}
+
+	public function test_the_cleanup_stops_rescheduling_when_the_log_is_off_and_empty() {
+		$this->insert_row_seen( 'old', 40 );
+
+		$this->log->cleanup();
+
+		$this->assertSame( 0, $this->log->count_entries() );
+		$this->assertFalse( wp_next_scheduled( Problem_Log::CRON_HOOK, [ 'daily', '03:00' ] ) );
+	}
+
+	public function test_the_cleanup_keeps_going_while_entries_are_left_with_the_log_off() {
+		$this->insert_row_seen( 'recent', 1 );
+
+		$this->log->cleanup();
+
+		$this->assertNotFalse( wp_next_scheduled( Problem_Log::CRON_HOOK, [ 'daily', '03:00' ] ) );
+	}
+
+	public function test_the_callers_wpdb_state_is_kept() {
+		global $wpdb;
+		update_option( Problem_Log::ENABLED_OPTION, '1' );
+		$wpdb->insert( $wpdb->options, [ 'option_name' => 'wprc_state_test', 'option_value' => 'x', 'autoload' => 'off' ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Test setup.
+		$insert_id = $wpdb->insert_id;
+		$suppress  = $wpdb->suppress_errors( true );
+		$wpdb->query( 'SELECT * FROM `wprc_no_such_table`' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- A failing query of the caller.
+		$wpdb->suppress_errors( $suppress );
+		$error = $wpdb->last_error;
+		$query = $wpdb->last_query;
+
+		$this->log->expect_int( '1', 0, Problem_Log::SOURCE_FILTER, 'wp_rest_cache/timeout' );
+
+		$this->assertSame( $insert_id, $wpdb->insert_id );
+		$this->assertSame( $error, $wpdb->last_error );
+		$this->assertSame( $query, $wpdb->last_query );
+		$this->assertCount( 1, $this->rows(), 'The entry was written' );
+	}
+
+	public function test_an_unknown_source_is_ignored() {
+		update_option( Problem_Log::ENABLED_OPTION, '1' );
+
+		$this->log->record( 'visitor-supplied', 'x', 'int', 'y' );
+
+		$this->assertSame( [], $this->rows() );
+	}
+
+	public function test_values_with_emoji_or_invalid_utf8_are_still_logged() {
+		update_option( Problem_Log::ENABLED_OPTION, '1' );
+
+		$this->log->expect_int( 'smile 😀 here', 0, Problem_Log::SOURCE_FILTER, 'a' );
+		$this->log->expect_int( "bad \xff\xfe bytes", 0, Problem_Log::SOURCE_FILTER, 'b' );
+
+		$rows = $this->rows();
+		$this->assertCount( 2, $rows );
+		$this->assertSame( "smile \u{FFFD} here", $rows[0]->sample );
+	}
+
+	public function test_credentials_are_masked_at_any_depth_and_inside_text() {
+		$cases = [
+			[ 'Authorization' => [ 'Bearer S3CRET' ] ],
+			[ 'HTTP_AUTHORIZATION' => 'Bearer S3CRET' ],
+			[ 'headers' => [ 'authorization' => 'Basic S3CRET' ] ],
+			[ 'Cookie' => 'wordpress_logged_in=S3CRET' ],
+			[ 'x-api-key' => 'S3CRET' ],
+			[ 'X-WP-Nonce' => 'S3CRET' ],
+			'Authorization: Bearer S3CRET',
+		];
+		foreach ( $cases as $case ) {
+			$this->assertStringNotContainsString( 'S3CRET', Problem_Log::preview( $case ), wp_json_encode( $case ) );
+		}
+	}
+
+	public function test_the_message_is_masked() {
+		update_option( Problem_Log::ENABLED_OPTION, '1' );
+
+		$this->log->record( Problem_Log::SOURCE_DATABASE, 'Caching::get_cache()', 'success', 'x', "Duplicate entry 'Bearer S3CRET' for key 'x'" );
+
+		$this->assertStringNotContainsString( 'S3CRET', $this->rows()[0]->message );
+	}
+
+	public function test_an_anonymous_class_is_described_without_its_file_path() {
+		$this->assertSame( 'class@anonymous', Problem_Log::describe_type( new class() {} ) );
+	}
+
+	public function test_a_problem_is_logged_once_per_request_on_each_site() {
+		update_option( Problem_Log::ENABLED_OPTION, '1' );
+		$this->log->record( Problem_Log::SOURCE_FILTER, 'a', 'int', 'x' );
+
+		$this->assertTrue( $this->get_private_property( $this->log, 'written' )[ get_current_blog_id() ] ? true : false );
+	}
+
+	public function test_a_wrong_value_costs_no_query_while_the_log_is_off() {
+		global $wpdb;
+		Problem_Log::add_default_settings();
+		wp_load_alloptions( true );
+		$queries = $wpdb->num_queries;
+
+		$this->log->expect_int( 'x', 0, Problem_Log::SOURCE_FILTER, 'wp_rest_cache/timeout' );
+		$this->log->expect_bool( [], false, Problem_Log::SOURCE_FILTER, 'wp_rest_cache/skip_caching' );
+
+		$this->assertSame( $queries, $wpdb->num_queries );
+	}
+
+	public function test_uninstall_removes_the_table_cron_and_settings() {
+		global $wpdb;
+		Problem_Log::add_default_settings();
+		$this->log->schedule_cleanup();
+		remove_filter( 'query', [ $this, '_drop_temporary_tables' ] );
+		$table = Problem_Log::get_table_name();
+
+		try {
+			if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
+				define( 'WP_UNINSTALL_PLUGIN', 'wp-rest-cache/wp-rest-cache.php' );
+			}
+			include dirname( __DIR__ ) . '/uninstall.php';
+
+			$this->assertNull( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) ) );
+			$this->assertFalse( get_option( Problem_Log::ENABLED_OPTION ) );
+			$this->assertFalse( get_option( Problem_Log::RETENTION_OPTION ) );
+			$this->assertFalse( get_option( Problem_Log::FREQUENCY_OPTION ) );
+			$this->assertFalse( wp_next_scheduled( Problem_Log::CRON_HOOK, [ 'daily', '03:00' ] ) );
+		} finally {
+			remove_filter( 'query', [ $this, '_create_temporary_tables' ] );
+			require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+			dbDelta( Problem_Log::get_table_sql( $table ) );
+		}
 	}
 
 	public function test_clear_removes_all_entries() {
@@ -358,6 +549,6 @@ class Test_Problem_Log extends Caching_Test_Case {
 
 		\WP_Rest_Cache_Plugin\Includes\Deactivator::deactivate();
 
-		$this->assertFalse( wp_next_scheduled( Problem_Log::CRON_HOOK, [ 'daily' ] ) );
+		$this->assertFalse( wp_next_scheduled( Problem_Log::CRON_HOOK, [ 'daily', '03:00' ] ) );
 	}
 }

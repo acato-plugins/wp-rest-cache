@@ -3,7 +3,166 @@
 	top: 3px;
 }
 
-.wp-rest-cache-log-legend .dashicons,
-.wp-rest-cache-log td .dashicons {
-	vertical-align: text-bottom;
+/* Log tab */
+.wprc-log-intro {
+	max-width: 60rem;
+}
+
+.wprc-log-summary {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+	gap: 1rem;
+	margin-block: 1rem;
+}
+
+.wprc-log-card {
+	background: #fff;
+	border: 1px solid #c3c4c7;
+	border-radius: 4px;
+	padding: 1rem 1.25rem;
+}
+
+.wprc-log-card h2 {
+	margin: 0;
+	font-size: 0.8125rem;
+	font-weight: 600;
+	color: #50575e;
+}
+
+.wprc-log-card p {
+	margin: 0.25rem 0 0;
+	color: #50575e;
+}
+
+.wprc-log-card .wprc-log-figure {
+	margin-block: 0.5rem;
+	font-size: 1.75rem;
+	font-weight: 600;
+	line-height: 1.2;
+	color: #1d2327;
+}
+
+.wprc-log-badge {
+	display: inline-block;
+	padding: 0.125rem 0.75rem;
+	border-radius: 999px;
+	font-size: 0.875rem;
+	line-height: 1.5;
+}
+
+.wprc-log-badge--on {
+	background: #edfaef;
+	color: #005c12;
+}
+
+.wprc-log-badge--off {
+	background: #f0f0f1;
+	color: #3c434a;
+}
+
+.wprc-log-settings {
+	margin-block: 1rem;
+	background: #fff;
+	border: 1px solid #c3c4c7;
+	border-radius: 4px;
+}
+
+.wprc-log-settings summary {
+	padding: 0.75rem 1.25rem;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.wprc-log-settings form {
+	padding: 0 1.25rem 1rem;
+}
+
+.wprc-log-settings .form-table {
+	margin-top: 0;
+}
+
+.wprc-log-empty {
+	margin-block: 1rem;
+	padding: 3rem 1rem;
+	background: #fff;
+	border: 1px solid #c3c4c7;
+	border-radius: 4px;
+	text-align: center;
+}
+
+.wprc-log-empty .dashicons {
+	width: 3rem;
+	height: 3rem;
+	font-size: 3rem;
+	color: #8c8f94;
+}
+
+.wprc-log-empty h2 {
+	margin-block: 0.75rem 0.25rem;
+}
+
+.wprc-log-empty p {
+	margin: 0;
+	color: #50575e;
+}
+
+.wprc-log-table .column-source {
+	width: 2.5rem;
+	text-align: center;
+}
+
+.wprc-log-table .column-caller {
+	width: 20%;
+}
+
+.wprc-log-table .column-count {
+	width: 5rem;
+}
+
+.wprc-log-table .column-seen {
+	width: 12rem;
+}
+
+.wprc-log-table code {
+	overflow-wrap: anywhere;
+}
+
+.wprc-log-table .wprc-log-detail {
+	margin: 0.25rem 0 0;
+}
+
+.wprc-log-table .wprc-log-sample {
+	display: block;
+	margin-top: 0.25rem;
+	max-width: 100%;
+	white-space: pre-wrap;
+}
+
+.wprc-log-table .dashicons,
+.wprc-log-legend .dashicons {
+	color: #50575e;
+}
+
+.wprc-log-legend-title {
+	margin-top: 2rem;
+	font-size: 0.875rem;
+}
+
+.wprc-log-legend {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+	gap: 0.5rem 1.5rem;
+	margin: 0;
+}
+
+.wprc-log-legend li {
+	display: grid;
+	grid-template-columns: auto 1fr;
+	gap: 0 0.5rem;
+	margin: 0;
+}
+
+.wprc-log-legend-help {
+	grid-column: 2;
+	color: #50575e;
 }
