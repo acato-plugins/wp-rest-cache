@@ -526,6 +526,131 @@ class Problem_Log {
 	}
 
 	/**
+	 * Apply a filter that must return an integer. A wrong value is cast or replaced by the unfiltered value, and
+	 * logged with the callback that returned it.
+	 *
+	 * @param string $hook  The filter name.
+	 * @param int    $value The value to filter, also the fallback.
+	 * @param mixed  ...$args Further arguments passed to the callbacks.
+	 *
+	 * @return int The filtered value.
+	 */
+	public function filter_int( $hook, $value, ...$args ) {
+		return $this->apply_typed_filter( 'int', $hook, $value, $args );
+	}
+
+	/**
+	 * Apply a filter that must return a boolean. A wrong value is cast or replaced by the unfiltered value, and
+	 * logged with the callback that returned it.
+	 *
+	 * @param string $hook  The filter name.
+	 * @param bool   $value The value to filter, also the fallback.
+	 * @param mixed  ...$args Further arguments passed to the callbacks.
+	 *
+	 * @return bool The filtered value.
+	 */
+	public function filter_bool( $hook, $value, ...$args ) {
+		return $this->apply_typed_filter( 'bool', $hook, $value, $args );
+	}
+
+	/**
+	 * Apply a filter that must return a string. A wrong value is cast or replaced by the unfiltered value, and
+	 * logged with the callback that returned it.
+	 *
+	 * @param string $hook  The filter name.
+	 * @param string $value The value to filter, also the fallback.
+	 * @param mixed  ...$args Further arguments passed to the callbacks.
+	 *
+	 * @return string The filtered value.
+	 */
+	public function filter_string( $hook, $value, ...$args ) {
+		return $this->apply_typed_filter( 'string', $hook, $value, $args );
+	}
+
+	/**
+	 * Apply a filter that must return an array. A wrong value is replaced by the unfiltered value, and logged with the
+	 * callback that returned it.
+	 *
+	 * @param string             $hook  The filter name.
+	 * @param array<mixed,mixed> $value The value to filter, also the fallback.
+	 * @param mixed              ...$args Further arguments passed to the callbacks.
+	 *
+	 * @return array<mixed,mixed> The filtered value.
+	 */
+	public function filter_array( $hook, $value, ...$args ) {
+		return $this->apply_typed_filter( 'array', $hook, $value, $args );
+	}
+
+	/**
+	 * Apply a filter and check the type of its result.
+	 *
+	 * @param string       $type  The expected type: int, bool, string or array.
+	 * @param string       $hook  The filter name.
+	 * @param mixed        $value The value to filter, also the fallback.
+	 * @param array<mixed> $args  Further arguments passed to the callbacks.
+	 *
+	 * @return mixed The filtered value, of the expected type.
+	 */
+	private function apply_typed_filter( $type, $hook, $value, $args ) {
+		$result = apply_filters( $hook, $value, ...$args ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- Always one of the plugin's own wp_rest_cache/* filters.
+
+		$checks = [
+			'int'    => 'is_int',
+			'bool'   => 'is_bool',
+			'string' => 'is_string',
+			'array'  => 'is_array',
+		];
+		if ( $checks[ $type ]( $result ) ) {
+			return $result;
+		}
+
+		return $this->{'expect_' . $type}( $result, $value, self::SOURCE_FILTER, $hook, self::describe_filter_callback( $hook ) );
+	}
+
+	/**
+	 * Describe the callback that runs last on a filter, which returned the filter's final value: `function()`,
+	 * `Class::method()` or `Closure (plugins/my-plugin/file.php:12)`.
+	 *
+	 * @param string $hook The filter name.
+	 *
+	 * @return string The description, '' when the filter has no callbacks.
+	 */
+	public static function describe_filter_callback( $hook ) {
+		global $wp_filter;
+
+		if ( empty( $wp_filter[ $hook ] ) || ! $wp_filter[ $hook ] instanceof \WP_Hook || empty( $wp_filter[ $hook ]->callbacks ) ) {
+			return '';
+		}
+
+		$priorities = $wp_filter[ $hook ]->callbacks;
+		ksort( $priorities );
+		$last     = end( $priorities );
+		$callback = is_array( $last ) ? end( $last ) : null;
+		$function = $callback['function'] ?? null;
+
+		if ( is_string( $function ) ) {
+			return $function . '()';
+		}
+		if ( is_array( $function ) && 2 === count( $function ) ) {
+			$class = is_object( $function[0] ) ? self::describe_type( $function[0] ) : (string) $function[0];
+
+			return $class . '::' . $function[1] . '()';
+		}
+		if ( $function instanceof \Closure ) {
+			$reflection = new \ReflectionFunction( $function );
+			$file       = wp_normalize_path( (string) $reflection->getFileName() );
+			$base       = wp_normalize_path( WP_CONTENT_DIR ) . '/';
+
+			return sprintf( 'Closure (%s:%d)', 0 === strpos( $file, $base ) ? substr( $file, strlen( $base ) ) : basename( $file ), (int) $reflection->getStartLine() );
+		}
+		if ( is_object( $function ) ) {
+			return self::describe_type( $function ) . '::__invoke()';
+		}
+
+		return '';
+	}
+
+	/**
 	 * Record a problem, when the log is on.
 	 *
 	 * @param string $source   The source, one of the SOURCE_* constants. Other values are ignored.
