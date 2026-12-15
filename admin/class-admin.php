@@ -108,7 +108,7 @@ class Admin {
 			'options-general.php',
 			'WP REST Cache',
 			'WP REST Cache',
-			$capability,
+			$capability, // phpcs:ignore WordPress.WP.Capabilities.Undetermined -- The settings capability (wp_rest_cache/settings_capability), 'administrator' by default.
 			'wp-rest-cache',
 			[
 				$this,
@@ -337,6 +337,7 @@ class Admin {
 	 * @return void
 	 */
 	public function settings_page() {
+		// phpcs:ignore WordPress.WP.Capabilities.Undetermined -- The settings capability (wp_rest_cache/settings_capability), 'administrator' by default.
 		if ( ! current_user_can( self::get_settings_capability() ) ) {
 			wp_die( esc_html__( 'You do not have permission to access this page.', 'wp-rest-cache' ) );
 		}
@@ -380,6 +381,7 @@ class Admin {
 	 * @return void
 	 */
 	public function admin_bar_item() {
+		// phpcs:ignore WordPress.WP.Capabilities.Undetermined -- The settings capability (wp_rest_cache/settings_capability), 'administrator' by default.
 		if ( ! current_user_can( self::get_settings_capability() ) ) {
 			return;
 		}
@@ -672,6 +674,7 @@ class Admin {
 	 */
 	public function flush_caches() {
 		check_ajax_referer( 'wp_rest_cache_clear_cache_ajax', 'wp_rest_cache_nonce' );
+		// phpcs:ignore WordPress.WP.Capabilities.Undetermined -- The settings capability (wp_rest_cache/settings_capability), 'administrator' by default.
 		if ( ! current_user_can( self::get_settings_capability() ) ) {
 			wp_die( esc_html__( 'You do not have permission to perform this action.', 'wp-rest-cache' ) );
 		}
