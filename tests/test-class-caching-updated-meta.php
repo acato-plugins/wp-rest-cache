@@ -46,17 +46,17 @@ class Test_Caching_Updated_Meta extends Caching_Test_Case {
 		$this->assertSame( [ [ $post_id, 'post' ] ], $this->delete_related_calls );
 	}
 
-	public function test_general_filter_returning_non_strict_truthy_does_not_flush() {
+	public function test_general_filter_returning_a_truthy_non_boolean_flushes() {
 		add_filter(
 			'wp_rest_cache/flush_on_meta_update',
 			fn() => 1
 		);
-		$post_id = self::factory()->post->create();
+		$post_id = self::factory()->post->create( [ 'post_type' => 'post' ] );
 
 		$this->delete_related_calls = [];
 		Caching::get_instance()->updated_post_meta( 1, $post_id, 'meta_key', 'value' );
 
-		$this->assertSame( [], $this->delete_related_calls );
+		$this->assertSame( [ [ $post_id, 'post' ] ], $this->delete_related_calls, 'Cast to true (and logged) since the problem log' );
 	}
 
 	public function test_general_filter_receives_full_arg_set() {

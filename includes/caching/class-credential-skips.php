@@ -11,6 +11,8 @@
 
 namespace WP_Rest_Cache_Plugin\Includes\Caching;
 
+use WP_Rest_Cache_Plugin\Includes\Logging\Problem_Log;
+
 /**
  * Keeps track of REST requests that weren't cached because they carried credentials.
  *
@@ -156,6 +158,6 @@ class Credential_Skips {
 		 *
 		 * @param int $sample_rate The sample rate. Default 10.
 		 */
-		return max( 0, (int) apply_filters( 'wp_rest_cache/credential_skips_sample_rate', 10 ) );
+		return max( 0, Problem_Log::get_instance()->filter_int( 'wp_rest_cache/credential_skips_sample_rate', 10 ) );
 	}
 }

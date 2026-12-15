@@ -11,6 +11,8 @@
 
 namespace WP_Rest_Cache_Plugin\Admin\Includes;
 
+use WP_Rest_Cache_Plugin\Includes\Logging\Problem_Log;
+
 if ( ! class_exists( 'WP_List_Table' ) ) {
 	include_once ABSPATH . 'wp-admin/includes/class-wp-list-table.php';
 }
@@ -262,7 +264,7 @@ class API_Caches_Table extends \WP_List_Table {
 		 *
 		 * @param array<string,string> $columns The columns to display.
 		 */
-		return apply_filters( 'wp_rest_cache/api_caches_table_columns', $columns );
+		return Problem_Log::get_instance()->filter_array( 'wp_rest_cache/api_caches_table_columns', $columns );
 	}
 
 	/**

@@ -13,6 +13,7 @@ namespace WP_Rest_Cache_Plugin\Includes\API;
 
 use WP_Rest_Cache_Plugin\Includes\Caching\Credential_Skips;
 use WP_Rest_Cache_Plugin\Includes\Util;
+use WP_Rest_Cache_Plugin\Includes\Logging\Problem_Log;
 
 /**
  * API for endpoint caching.
@@ -317,7 +318,7 @@ class Endpoint_Api {
 		 * @param array  $request_headers The cacheable request headers.
 		 * @param string $request_method  The request method.
 		 */
-		$this->cache_key = apply_filters( 'wp_rest_cache/cache_key', $this->cache_key, $this->request_uri, $this->request_headers, $request_method );
+		$this->cache_key = Problem_Log::get_instance()->filter_string( 'wp_rest_cache/cache_key', $this->cache_key, $this->request_uri, $this->request_headers, $request_method );
 	}
 
 	/**
@@ -452,7 +453,7 @@ class Endpoint_Api {
 		 * @param array $headers An array of all headers for this cache response.
 		 * @param string $request_uri The requested URI.
 		 */
-		$headers = apply_filters( 'wp_rest_cache/cache_headers', $headers, $this->request_uri );
+		$headers = Problem_Log::get_instance()->filter_array( 'wp_rest_cache/cache_headers', $headers, $this->request_uri );
 		if ( ! empty( $headers ) && is_array( $headers ) ) {
 			foreach ( $headers as $key => $value ) {
 				/**
@@ -516,7 +517,7 @@ class Endpoint_Api {
 		 * @param \WP_REST_Request $request     The current REST Request.
 		 * @param string           $request_uri The REST URI that is being requested.
 		 */
-		if ( 0 !== $user_id && ! apply_filters( 'wp_rest_cache/cache_authenticated_response', $this->cache_key_is_user_specific, $user_id, $this->request, $this->request_uri ) ) {
+		if ( 0 !== $user_id && ! Problem_Log::get_instance()->filter_bool( 'wp_rest_cache/cache_authenticated_response', $this->cache_key_is_user_specific, $user_id, $this->request, $this->request_uri ) ) {
 			Credential_Skips::get_instance()->record( Credential_Skips::REASON_AUTHENTICATED_USER );
 
 			return $result;
@@ -549,7 +550,7 @@ class Endpoint_Api {
 		 * @param \WP_REST_Request $request The current REST Request.
 		 * @param string $request_uri The REST URI that is being requested.
 		 */
-		if ( apply_filters( 'wp_rest_cache/skip_empty_result_set', true, $this->request, $this->request_uri ) && empty( $result ) ) {
+		if ( Problem_Log::get_instance()->filter_bool( 'wp_rest_cache/skip_empty_result_set', true, $this->request, $this->request_uri ) && empty( $result ) ) {
 			return $result;
 		}
 
@@ -590,7 +591,7 @@ class Endpoint_Api {
 		}
 
 		/** This filter is documented in includes/api/class-endpoint-api.php::build_cache_key(). */
-		$cache_key = apply_filters( 'wp_rest_cache/cache_key', ...$this->cache_key_filter_args );
+		$cache_key = Problem_Log::get_instance()->filter_string( 'wp_rest_cache/cache_key', ...$this->cache_key_filter_args );
 		if ( $cache_key === $this->cache_key ) {
 			return true;
 		}
@@ -696,7 +697,7 @@ class Endpoint_Api {
 		 *
 		 * @param bool $skip_caching True if cache should be skipped.
 		 */
-		if ( apply_filters( 'wp_rest_cache/skip_caching', false ) ) {
+		if ( Problem_Log::get_instance()->filter_bool( 'wp_rest_cache/skip_caching', false ) ) {
 			return true;
 		}
 
@@ -718,7 +719,7 @@ class Endpoint_Api {
 		 * @param \WP_REST_Request $request The current REST Request.
 		 * @param string $request_uri The REST URI that is being requested.
 		 */
-		if ( apply_filters( 'wp_rest_cache/skip_nonce_caching', true, $this->request, $this->request_uri ) && ! is_null( $wp_nonce ) ) {
+		if ( Problem_Log::get_instance()->filter_bool( 'wp_rest_cache/skip_nonce_caching', true, $this->request, $this->request_uri ) && ! is_null( $wp_nonce ) ) {
 			return true;
 		}
 
@@ -762,7 +763,7 @@ class Endpoint_Api {
 		 */
 		if ( in_array( $this->get_server_request_method(), [ 'GET', 'HEAD' ], true )
 			&& $this->has_request_body()
-			&& apply_filters( 'wp_rest_cache/skip_get_request_with_body', true, $this->request, $this->request_uri )
+			&& Problem_Log::get_instance()->filter_bool( 'wp_rest_cache/skip_get_request_with_body', true, $this->request, $this->request_uri )
 		) {
 			return true;
 		}
@@ -780,7 +781,7 @@ class Endpoint_Api {
 			 *
 			 * @param bool $allow Whether to allow skip_cache. Default true.
 			 */
-			if ( apply_filters( 'wp_rest_cache/allow_skip_cache', true ) ) {
+			if ( Problem_Log::get_instance()->filter_bool( 'wp_rest_cache/allow_skip_cache', true ) ) {
 				return true;
 			}
 		}
@@ -931,7 +932,7 @@ class Endpoint_Api {
 				 *
 				 * @param boolean $disable_cors_headers True if CORS headers should not be send.
 				 */
-				if ( false === apply_filters( 'wp_rest_cache/disable_cors_headers', false ) ) {
+				if ( ! Problem_Log::get_instance()->filter_bool( 'wp_rest_cache/disable_cors_headers', false ) ) {
 					$headers = $this->rest_send_cors_headers( $headers );
 				}
 
@@ -945,7 +946,7 @@ class Endpoint_Api {
 				 * @param array $headers An array of all headers for this cached response.
 				 * @param string $request_uri The requested URI.
 				 */
-				$headers = apply_filters( 'wp_rest_cache/pre_output_headers', $headers, $this->request_uri );
+				$headers = Problem_Log::get_instance()->filter_array( 'wp_rest_cache/pre_output_headers', $headers, $this->request_uri );
 				foreach ( $headers as $key => $value ) {
 					$header = sprintf( '%s: %s', $key, $value );
 					header( $header );
@@ -1173,7 +1174,7 @@ class Endpoint_Api {
 		 *
 		 * @param array $original_allowed_endpoints An array of endpoints that are allowed to be cached.
 		 */
-		$allowed_endpoints = apply_filters( 'wp_rest_cache/allowed_endpoints', $item_allowed_endpoints );
+		$allowed_endpoints = Problem_Log::get_instance()->filter_array( 'wp_rest_cache/allowed_endpoints', $item_allowed_endpoints );
 		if ( $original_allowed_endpoints !== $allowed_endpoints ) {
 			update_option( 'wp_rest_cache_allowed_endpoints', $allowed_endpoints, true );
 		}
@@ -1187,7 +1188,7 @@ class Endpoint_Api {
 		 *
 		 * @param array $original_disallowed_endpoints An array of endpoints that are not allowed to be cached.
 		 */
-		$disallowed_endpoints = apply_filters( 'wp_rest_cache/disallowed_endpoints', $original_disallowed_endpoints );
+		$disallowed_endpoints = Problem_Log::get_instance()->filter_array( 'wp_rest_cache/disallowed_endpoints', $original_disallowed_endpoints );
 		if ( $original_disallowed_endpoints !== $disallowed_endpoints ) {
 			update_option( 'wp_rest_cache_disallowed_endpoints', $disallowed_endpoints, true );
 		}
@@ -1209,7 +1210,7 @@ class Endpoint_Api {
 		 *
 		 * @param array $original_cacheable_request_headers An array of endpoints and
 		 */
-		$cacheable_request_headers = apply_filters( 'wp_rest_cache/cacheable_request_headers', $original_cacheable_request_headers );
+		$cacheable_request_headers = Problem_Log::get_instance()->filter_array( 'wp_rest_cache/cacheable_request_headers', $original_cacheable_request_headers );
 		if ( $original_cacheable_request_headers !== $cacheable_request_headers ) {
 			update_option( 'wp_rest_cache_cacheable_request_headers', $cacheable_request_headers, true );
 		}
@@ -1225,7 +1226,7 @@ class Endpoint_Api {
 		 *
 		 * @param array $original_allowed_request_methods An array of request_methods that are allowed to be cached.
 		 */
-		$allowed_request_methods = apply_filters( 'wp_rest_cache/allowed_request_methods', $original_allowed_request_methods );
+		$allowed_request_methods = Problem_Log::get_instance()->filter_array( 'wp_rest_cache/allowed_request_methods', $original_allowed_request_methods );
 		if ( $original_allowed_request_methods !== $allowed_request_methods ) {
 			update_option( 'wp_rest_cache_allowed_request_methods', $allowed_request_methods, true );
 		}
@@ -1241,7 +1242,7 @@ class Endpoint_Api {
 		 *
 		 * @param array $original_uncached_parameters An array of query parameters that should be omitted from the cacheable query string.
 		 */
-		$uncached_parameters = apply_filters( 'wp_rest_cache/uncached_parameters', $original_uncached_parameters );
+		$uncached_parameters = Problem_Log::get_instance()->filter_array( 'wp_rest_cache/uncached_parameters', $original_uncached_parameters );
 		if ( $original_uncached_parameters !== $uncached_parameters ) {
 			update_option( 'wp_rest_cache_uncached_parameters', $uncached_parameters, true );
 		}
@@ -1256,7 +1257,7 @@ class Endpoint_Api {
 		 *
 		 * @param boolean $original_cache_hit_recording Set to false to disable cache hit recording.
 		 */
-		$cache_hit_recording = apply_filters( 'wp_rest_cache/cache_hit_recording', $original_cache_hit_recording );
+		$cache_hit_recording = Problem_Log::get_instance()->filter_bool( 'wp_rest_cache/cache_hit_recording', (bool) $original_cache_hit_recording );
 		if ( (int) $original_cache_hit_recording !== (int) $cache_hit_recording ) {
 			update_option( 'wp_rest_cache_hit_recording', (int) $cache_hit_recording, true );
 		}

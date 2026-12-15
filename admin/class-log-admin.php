@@ -91,8 +91,7 @@ class Log_Admin {
 	 * @return string The capability.
 	 */
 	public static function get_capability() {
-		/** This filter is documented in admin/class-admin.php */
-		return apply_filters( 'wp_rest_cache/settings_capability', 'administrator' );
+		return Admin::get_settings_capability();
 	}
 
 	/**

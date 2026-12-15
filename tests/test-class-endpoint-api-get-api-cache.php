@@ -272,35 +272,63 @@ class Test_Endpoint_Api_Get_Api_Cache extends Caching_Test_Case {
 	 * @runInSeparateProcess
 	 * @preserveGlobalState disabled
 	 */
-	public function test_cache_hit_iterates_and_emits_each_cached_header_through_native_header_call() {
-		// Path: cache hit → JSON encode succeeds → disable_cors_headers=true (skip the CORS
-		// branch since we're not testing that here) → pre_output_headers returns a generator
-		// that yields one header, then throws on the second iteration. That lets us cover
-		// the foreach body (sprintf + header()) for the yielded header before short-circuiting
-		// just shy of `echo $data; exit;` on lines 482-483.
+	public function test_cache_hit_replaces_pre_output_headers_that_are_not_an_array() {
+		// Path: cache hit → pre_output_headers returns a generator instead of an array → the cached headers are emitted
+		// instead (no fatal in the foreach) → the payload is echoed, which the output handler below catches just before
+		// `exit`.
 		$this->arrange_cache_hit(
 			'/wp-json/wp/v2/posts/1',
 			[ 'X-Total' => '7' ]
 		);
 
 		add_filter( 'wp_rest_cache/disable_cors_headers', '__return_true' );
-
+		$emitted = null;
 		add_filter(
 			'wp_rest_cache/pre_output_headers',
 			function ( $headers ) {
-				return ( function () {
-					yield 'X-Total' => '7';
-					throw new \DomainException( self::FENCE_MESSAGE );
+				return ( function () use ( $headers ) {
+					yield from $headers;
 				} )();
 			}
+		);
+		add_filter(
+			'wp_rest_cache/pre_output_headers',
+			function ( $headers ) use ( &$emitted ) {
+				$emitted = $headers;
+				return $headers;
+			},
+			5
+		);
+
+		$base_level = ob_get_level();
+		ob_start();
+		ob_start(
+			function ( $chunk ) {
+				if ( '' !== $chunk ) {
+					throw new \DomainException( self::FENCE_MESSAGE . '|caught-echo' );
+				}
+				return $chunk;
+			},
+			1
 		);
 
 		try {
 			( new Endpoint_Api() )->get_api_cache();
-			$this->fail( 'expected the generator to throw after emitting the first header' );
+			$this->fail( 'expected ob_start handler to throw when get_api_cache echoes' );
 		} catch ( \DomainException $e ) {
-			$this->assertStringContainsString( self::FENCE_MESSAGE, $e->getMessage() );
+			$this->assertStringContainsString( 'caught-echo', $e->getMessage(), 'The response is still sent' );
+		} finally {
+			while ( ob_get_level() > $base_level ) {
+				try {
+					ob_end_clean();
+				} catch ( \Throwable $ignore ) {
+					break;
+				}
+			}
 		}
+
+		$this->assertIsArray( $emitted );
+		$this->assertSame( '7', $emitted['X-Total'] );
 	}
 
 	/**
