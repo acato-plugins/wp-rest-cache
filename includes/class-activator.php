@@ -29,23 +29,25 @@ class Activator {
 	 */
 	public static function activate() {
 		if ( ! get_option( 'wp_rest_cache_allowed_endpoints' ) ) {
-			add_option( 'wp_rest_cache_allowed_endpoints', [], '', false );
+			add_option( 'wp_rest_cache_allowed_endpoints', [], '', true );
 		}
 		if ( ! get_option( 'wp_rest_cache_disallowed_endpoints' ) ) {
-			add_option( 'wp_rest_cache_disallowed_endpoints', [], '', false );
+			add_option( 'wp_rest_cache_disallowed_endpoints', [], '', true );
 		}
 		if ( ! get_option( 'wp_rest_cache_rest_prefix' ) ) {
-			add_option( 'wp_rest_cache_rest_prefix', rest_get_url_prefix(), '', false );
+			add_option( 'wp_rest_cache_rest_prefix', rest_get_url_prefix(), '', true );
 		}
 		if ( ! get_option( 'wp_rest_cache_cacheable_request_headers' ) ) {
-			add_option( 'wp_rest_cache_cacheable_request_headers', [], '', false );
+			add_option( 'wp_rest_cache_cacheable_request_headers', [], '', true );
 		}
 		if ( ! get_option( 'wp_rest_cache_allowed_request_methods' ) ) {
-			add_option( 'wp_rest_cache_allowed_request_methods', [ 'GET' ], '', false );
+			add_option( 'wp_rest_cache_allowed_request_methods', [ 'GET' ], '', true );
 		}
 		if ( ! get_option( 'wp_rest_cache_uncached_parameters' ) ) {
-			add_option( 'wp_rest_cache_uncached_parameters', [], '', false );
+			add_option( 'wp_rest_cache_uncached_parameters', [], '', true );
 		}
+		// Read for every request, so make sure it exists (or every request needs a query to find out it doesn't).
+		add_option( 'wp_rest_cache_global_cacheable_request_headers', '', '', true );
 		if ( is_null( get_option( 'wp_rest_cache_hit_recording', null ) ) ) {
 			add_option( 'wp_rest_cache_hit_recording', 1, '', true );
 		}

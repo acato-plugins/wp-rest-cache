@@ -203,6 +203,7 @@ class Plugin {
 		add_action( 'init', [ $caching, 'schedule_purge_stale_caches' ] );
 		add_action( 'init', [ $caching, 'schedule_regenerate_cron' ] );
 		add_action( 'wp_rest_cache_purge_stale_caches', [ $caching, 'purge_stale_caches' ] );
+		add_action( Caching\Hit_Counter::CRON_HOOK, [ Caching\Hit_Counter::get_instance(), 'write' ] );
 	}
 
 	/**
