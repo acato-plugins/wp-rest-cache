@@ -27,7 +27,7 @@ class Caching {
 	 *
 	 * @var string DB_VERSION The current version of the database tables.
 	 */
-	const DB_VERSION = '2026.4.3';
+	const DB_VERSION = '2026.4.6';
 
 	/**
 	 * The option used as a lock, so only one request at a time runs the database upgrade.
@@ -917,7 +917,7 @@ class Caching {
 		/**
 		 * Filter the number of caches flushed per query when all caches are flushed.
 		 *
-		 * @since 2026.4.3
+		 * @since 2026.4.6
 		 *
 		 * @param int $chunk_size The number of caches per query. Default 5000.
 		 */
@@ -1754,7 +1754,7 @@ class Caching {
 		 * expiration when they are evicted from an external object cache, so by default this is only done when one
 		 * is used.
 		 *
-		 * @since 2026.4.3
+		 * @since 2026.4.6
 		 *
 		 * @param bool $regenerate_missing Whether to look for caches with a missing transient.
 		 */
@@ -2230,6 +2230,10 @@ class Caching {
 
 		if ( $version && version_compare( '2026.4.0', $version, '>' ) ) {
 			$this->upgrade_2026_4_0();
+		} elseif ( $version && version_compare( '2026.4.3', $version, '>' ) ) {
+			$this->upgrade_2026_4_3();
+		} elseif ( $version && version_compare( '2026.4.5', $version, '>' ) ) {
+			$this->upgrade_2026_4_5();
 		}
 	}
 
@@ -2317,6 +2321,26 @@ class Caching {
 	 * @return void
 	 */
 	private function upgrade_2026_4_0() {
+		$this->delete_all_caches( true );
+	}
+
+	/**
+	 * Delete all caches, as caches created before this version could contain responses generated for a request body
+	 * or method override sent by a visitor, which were served to all visitors.
+	 *
+	 * @return void
+	 */
+	private function upgrade_2026_4_3() {
+		$this->delete_all_caches( true );
+	}
+
+	/**
+	 * Delete all caches, as caches created before this version could contain responses generated for a query string
+	 * that differs from the one in the cache key, which were served to all visitors.
+	 *
+	 * @return void
+	 */
+	private function upgrade_2026_4_5() {
 		$this->delete_all_caches( true );
 	}
 
