@@ -164,6 +164,7 @@ class Plugin {
 
 		add_action( 'init', [ $caching, 'update_database_structure' ] );
 		add_action( Problem_Log::CRON_HOOK, [ Problem_Log::get_instance(), 'cleanup' ] );
+		Problem_Log::get_instance()->watch_database();
 
 		add_action( 'save_post', [ $caching, 'save_post' ], 999, 3 );
 		add_action( 'delete_post', [ $caching, 'delete_post' ] );

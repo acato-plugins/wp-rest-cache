@@ -234,6 +234,20 @@ class Problem_Log {
 	private $writing = false;
 
 	/**
+	 * Whether the plugin's queries are watched in this request.
+	 *
+	 * @var bool
+	 */
+	private $watching = false;
+
+	/**
+	 * Where the plugin's last query came from (Class::method()), while its result hasn't been checked; null otherwise.
+	 *
+	 * @var string|null
+	 */
+	private $pending_query = null;
+
+	/**
 	 * Get the singleton instance of this class.
 	 *
 	 * @return Problem_Log
@@ -601,6 +615,80 @@ class Problem_Log {
 	 */
 	public function setting_array( $option, $fallback ) {
 		return $this->expect_array( get_option( $option, $fallback ), $fallback, self::SOURCE_SETTING, $option );
+	}
+
+	/**
+	 * Watch the plugin's own queries for database errors, while the log is on.
+	 *
+	 * WordPress applies the `query` filter before a query clears the error of the previous one, so the filter checks
+	 * whether the previous query failed; a shutdown check covers the last query of the request. Only queries on the
+	 * plugin's cache tables are checked, with the plugin method that ran them.
+	 *
+	 * @return void
+	 */
+	public function watch_database() {
+		if ( $this->watching || ! $this->is_enabled() ) {
+			return;
+		}
+		$this->watching = true;
+
+		add_filter( 'query', [ $this, 'check_previous_query' ], PHP_INT_MAX );
+		add_action( 'shutdown', [ $this, 'check_last_query' ], 0 );
+	}
+
+	/**
+	 * Check the previous query, and remember where the next one comes from when it is one of the plugin's.
+	 *
+	 * @param string $query The query about to run.
+	 *
+	 * @return string The query, unchanged.
+	 */
+	public function check_previous_query( $query ) {
+		$this->check_last_query();
+
+		if ( ! $this->writing && is_string( $query ) && ( false !== strpos( $query, 'wrc_caches' ) || false !== strpos( $query, 'wrc_relations' ) ) ) {
+			$this->pending_query = self::find_plugin_caller();
+		}
+
+		return $query;
+	}
+
+	/**
+	 * Record the error of the plugin's last query, if it failed.
+	 *
+	 * @return void
+	 */
+	public function check_last_query() {
+		global $wpdb;
+
+		if ( null === $this->pending_query ) {
+			return;
+		}
+		$location            = $this->pending_query;
+		$this->pending_query = null;
+
+		if ( '' === (string) $wpdb->last_error ) {
+			return;
+		}
+
+		$this->record( self::SOURCE_DATABASE, $location, 'query', (string) $wpdb->last_query, (string) $wpdb->last_error );
+	}
+
+	/**
+	 * The plugin method that is running a query: the first frame of the plugin's code outside the log.
+	 *
+	 * @return string Class::method() without the namespace, or 'wpdb' when the query didn't come from the plugin.
+	 */
+	private static function find_plugin_caller() {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_debug_backtrace -- Only for the plugin's own queries, without arguments.
+		foreach ( debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS, 12 ) as $frame ) {
+			$class = $frame['class'] ?? '';
+			if ( 0 === strpos( $class, 'WP_Rest_Cache_Plugin\\' ) && self::class !== $class ) {
+				return substr( (string) strrchr( $class, '\\' ), 1 ) . '::' . $frame['function'] . '()';
+			}
+		}
+
+		return 'wpdb';
 	}
 
 	/**
