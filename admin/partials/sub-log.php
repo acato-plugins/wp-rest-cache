@@ -258,14 +258,14 @@ $wprc_datetime_format = get_option( 'date_format' ) . ' ' . get_option( 'time_fo
 						<?php endif; ?>
 					</td>
 					<td class="column-primary">
-						<strong><code><?php echo esc_html( $wprc_entry->location ); ?></code></strong>
+						<strong class="wprc-log-location"><?php echo esc_html( $wprc_entry->location ); ?></strong>
 						<p class="wprc-log-detail">
 							<?php
 							printf(
 								/* translators: 1: expected type (a PHP type name, don't translate it), 2: received type. */
 								esc_html__( 'Expected %1$s, received %2$s', 'wp-rest-cache' ),
-								'<code>' . esc_html( $wprc_entry->expected ) . '</code>',
-								'<code>' . esc_html( $wprc_entry->received ) . '</code>'
+								'<span class="wprc-log-type">' . esc_html( $wprc_entry->expected ) . '</span>',
+								'<span class="wprc-log-type">' . esc_html( $wprc_entry->received ) . '</span>'
 							);
 							?>
 							<?php if ( '' !== $wprc_entry->sample ) : ?>
@@ -278,7 +278,7 @@ $wprc_datetime_format = get_option( 'date_format' ) . ' ' . get_option( 'time_fo
 					</td>
 					<td class="column-caller">
 						<?php if ( '' !== $wprc_entry->caller ) : ?>
-							<code><?php echo esc_html( $wprc_entry->caller ); ?></code>
+							<span class="wprc-log-caller"><?php echo esc_html( $wprc_entry->caller ); ?></span>
 						<?php else : ?>
 							<span aria-hidden="true">—</span><span class="screen-reader-text"><?php esc_html_e( 'Unknown', 'wp-rest-cache' ); ?></span>
 						<?php endif; ?>

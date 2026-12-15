@@ -123,19 +123,39 @@
 	width: 12rem;
 }
 
-.wprc-log-table code {
+.wprc-log-table .wprc-log-location,
+.wprc-log-table .wprc-log-type,
+.wprc-log-table .wprc-log-caller {
+	font-family: Consolas, Monaco, monospace;
 	overflow-wrap: anywhere;
+}
+
+.wprc-log-table .wprc-log-location {
+	font-size: 0.875rem;
+}
+
+.wprc-log-table .wprc-log-caller {
+	color: #50575e;
 }
 
 .wprc-log-table .wprc-log-detail {
 	margin: 0.25rem 0 0;
+	color: #3c434a;
 }
 
 .wprc-log-table .wprc-log-sample {
-	display: block;
-	margin-top: 0.25rem;
+	display: inline-block;
 	max-width: 100%;
+	margin-inline-start: 0.25rem;
+	padding: 0 0.375rem;
+	border-radius: 3px;
+	vertical-align: bottom;
 	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.wprc-log-table .description {
+	margin: 0.125rem 0 0;
 }
 
 .wprc-log-table .dashicons,
