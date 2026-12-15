@@ -76,12 +76,25 @@ class Test_Problem_Log_Database extends Caching_Test_Case {
 		return $cache_id;
 	}
 
-	public function test_nothing_is_watched_while_the_log_is_off() {
-		update_option( Problem_Log::ENABLED_OPTION, '0' );
+	public function test_watching_costs_no_query() {
+		global $wpdb;
 
+		wp_cache_flush();
+		$before = $wpdb->num_queries;
 		$this->log->watch_database();
 
-		$this->assertFalse( has_filter( 'query', [ $this->log, 'check_previous_query' ] ) );
+		$this->assertSame( $before, $wpdb->num_queries, 'The switch is only read when a query failed' );
+	}
+
+	public function test_a_failing_query_is_not_logged_while_the_log_is_off() {
+		update_option( Problem_Log::ENABLED_OPTION, '0' );
+		$this->log->watch_database();
+		$this->make_the_next_count_a_duplicate_insert();
+
+		Caching::get_instance()->get_record_count( 'endpoint' );
+		$this->log->check_last_query();
+
+		$this->assertSame( [], $this->rows() );
 	}
 
 	public function test_a_failing_query_of_the_plugin_is_logged_with_its_method_and_query() {

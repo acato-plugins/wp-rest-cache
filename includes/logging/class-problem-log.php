@@ -618,16 +618,19 @@ class Problem_Log {
 	}
 
 	/**
-	 * Watch the plugin's own queries for database errors, while the log is on.
+	 * Watch the plugin's own queries for database errors.
 	 *
 	 * WordPress applies the `query` filter before a query clears the error of the previous one, so the filter checks
 	 * whether the previous query failed; a shutdown check covers the last query of the request. Only queries on the
 	 * plugin's cache tables are checked, with the plugin method that ran them.
 	 *
+	 * This runs on every request, also for cached responses, so it doesn't read the switch: on a multisite without a
+	 * persistent object cache that would cost a query. record() reads it, only when a query failed.
+	 *
 	 * @return void
 	 */
 	public function watch_database() {
-		if ( $this->watching || ! $this->is_enabled() ) {
+		if ( $this->watching ) {
 			return;
 		}
 		$this->watching = true;

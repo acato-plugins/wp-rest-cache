@@ -144,6 +144,38 @@ class Test_Problem_Log_Multisite extends WP_UnitTestCase {
 		$this->assertSame( 1, $site_count, 'The same problem in the same request is logged on the other site too' );
 	}
 
+	/**
+	 * The plugin boots on every request, also for cached responses: watching the plugin's queries must not read the
+	 * network option of the switch, which costs a query without a persistent object cache.
+	 */
+	public function test_watching_the_database_reads_no_network_option() {
+		global $wpdb;
+
+		$log = Problem_Log::get_instance();
+		$this->set_private_property_of( $log, 'watching', false );
+		update_site_option( Problem_Log::ENABLED_OPTION, '0' );
+		wp_cache_delete( get_current_network_id() . ':' . Problem_Log::ENABLED_OPTION, 'site-options' );
+		wp_cache_delete( get_current_network_id() . ':notoptions', 'site-options' );
+		$before = $wpdb->num_queries;
+
+		$log->watch_database();
+
+		$this->assertSame( $before, $wpdb->num_queries );
+	}
+
+	/**
+	 * Set a private property.
+	 *
+	 * @param object $instance The object.
+	 * @param string $property The property.
+	 * @param mixed  $value    The value.
+	 */
+	private function set_private_property_of( $instance, $property, $value ) {
+		$reflection = new ReflectionProperty( $instance, $property );
+		$reflection->setAccessible( true );
+		$reflection->setValue( $instance, $value );
+	}
+
 	public function test_the_tab_points_site_admins_to_the_network_administrator() {
 		ob_start();
 		include dirname( __DIR__, 2 ) . '/admin/partials/sub-log.php';
