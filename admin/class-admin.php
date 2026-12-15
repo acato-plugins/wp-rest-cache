@@ -174,8 +174,8 @@ class Admin {
 	 * Add a link to the settings page on the network admin plugins page.
 	 *
 	 * The settings are per site and the network admin has no settings page of its own, so this links to the settings
-	 * of the main site. A network activated plugin isn't listed on the plugins page of the individual sites, so without
-	 * this link there would be no link to the settings at all.
+	 * of the main site. The plugins pages of the individual sites already show a settings link for a network activated
+	 * plugin (to super admins), but without this link the network admin plugins page has none.
 	 *
 	 * @param array<int|string,string> $links An array of plugin action links.
 	 *
