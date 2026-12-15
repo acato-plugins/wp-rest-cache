@@ -411,6 +411,8 @@ class Test_Caching_Upgrade_2026 extends WP_UnitTestCase {
 		$this->assertSame( [ 'cache_type' ], $this->index_columns( $this->caches_table, 'cache_type' ) );
 		$this->assertSame( [ 'cache_type', 'object_type', 'is_single' ], $this->index_columns( $this->caches_table, 'non_single_caches' ) );
 		$this->assertSame( [ 'expiration', 'cleaned', 'deleted' ], $this->index_columns( $this->caches_table, 'stale_caches' ) );
+		$this->assertSame( [ 'cache_type', 'deleted' ], $this->index_columns( $this->caches_table, 'cache_list' ) );
+		$this->assertSame( [ 'request_uri' ], $this->index_columns( $this->caches_table, 'request_uri' ) );
 
 		$this->assertSame( [ 'cache_id', 'object_id', 'object_type' ], $this->index_columns( $this->relations_table, 'PRIMARY' ) );
 		$this->assertSame( [ 'cache_id' ], $this->index_columns( $this->relations_table, 'cache_id' ) );
