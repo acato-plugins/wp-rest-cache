@@ -143,6 +143,20 @@ class Caching {
 	 * Set the database table variables.
 	 */
 	private function __construct() {
+		$this->set_table_names();
+
+		// On a multisite every site has its own tables: follow switch_to_blog() and restore_current_blog().
+		add_action( 'switch_blog', [ $this, 'set_table_names' ], 0 );
+	}
+
+	/**
+	 * Set the table names for the current site.
+	 *
+	 * @since 2026.4.6
+	 *
+	 * @return void
+	 */
+	public function set_table_names() {
 		global $wpdb;
 
 		$this->db_table_caches    = $wpdb->prefix . self::TABLE_CACHES;
@@ -2237,9 +2251,11 @@ class Caching {
 	 *
 	 * This runs on every request, so both tables are checked with a single query.
 	 *
+	 * @since 2026.4.6 Public, to check a site of a network before its caches are flushed.
+	 *
 	 * @return bool True if both tables exist.
 	 */
-	private function tables_exist() {
+	public function tables_exist() {
 		global $wpdb;
 
 		$tables = $wpdb->get_col( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $wpdb->prefix . 'wrc_' ) . '%' ) );

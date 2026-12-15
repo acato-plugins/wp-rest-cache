@@ -701,10 +701,19 @@ class Admin {
 			$rest_prefix = sprintf( '/%s/', get_option( 'wp_rest_cache_rest_prefix', 'wp-json' ) );
 			$caching     = Caching::get_instance();
 			if ( $network_wide ) {
-				$site_ids = get_sites( [ 'fields' => 'ids' ] );
+				$site_ids = get_sites(
+					[
+						'fields' => 'ids',
+						'number' => 0,
+					]
+				);
 				foreach ( $site_ids as $site_id ) {
-					switch_to_blog( $site_id );
-					$caching->delete_cache_by_endpoint( $rest_prefix . 'wp/v2/users', Caching::FLUSH_LOOSE );
+					switch_to_blog( (int) $site_id );
+					// A site that wasn't visited since WP REST Cache was activated has no tables (and no caches) yet.
+					if ( $caching->tables_exist() ) {
+						$rest_prefix = sprintf( '/%s/', get_option( 'wp_rest_cache_rest_prefix', 'wp-json' ) );
+						$caching->delete_cache_by_endpoint( $rest_prefix . 'wp/v2/users', Caching::FLUSH_LOOSE );
+					}
 					restore_current_blog();
 				}
 			} else {
