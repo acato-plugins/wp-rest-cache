@@ -226,6 +226,7 @@ class Log_Admin {
 		$texts = [
 			Problem_Log::RESULT_CAST    => __( 'Converted to the expected type.', 'wp-rest-cache' ),
 			Problem_Log::RESULT_DEFAULT => __( 'The default value was used.', 'wp-rest-cache' ),
+			Problem_Log::RESULT_SKIPPED => __( 'The call was skipped.', 'wp-rest-cache' ),
 		];
 
 		return $texts[ $message ] ?? $message;
