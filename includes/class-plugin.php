@@ -14,6 +14,9 @@
 
 namespace WP_Rest_Cache_Plugin\Includes;
 
+use WP_Rest_Cache_Plugin\Admin\Log_Admin;
+use WP_Rest_Cache_Plugin\Includes\Logging\Problem_Log;
+
 /**
  * The core plugin class.
  *
@@ -121,6 +124,8 @@ class Plugin {
 		add_action( 'deactivated_plugin', [ $plugin_admin, 'deactivated_plugin' ], 10 );
 
 		add_action( 'cli_init', [ $plugin_admin, 'add_cli_commands' ] );
+
+		( new Log_Admin() )->register_hooks();
 	}
 
 	/**
@@ -158,6 +163,7 @@ class Plugin {
 		$caching = Caching\Caching::get_instance();
 
 		add_action( 'init', [ $caching, 'update_database_structure' ] );
+		add_action( Problem_Log::CRON_HOOK, [ Problem_Log::get_instance(), 'cleanup' ] );
 
 		add_action( 'save_post', [ $caching, 'save_post' ], 999, 3 );
 		add_action( 'delete_post', [ $caching, 'delete_post' ] );

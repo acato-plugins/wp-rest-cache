@@ -11,6 +11,8 @@
 
 namespace WP_Rest_Cache_Plugin\Includes;
 
+use WP_Rest_Cache_Plugin\Includes\Logging\Problem_Log;
+
 /**
  * Fired during plugin deactivation.
  *
@@ -76,6 +78,8 @@ class Deactivator {
 		foreach ( self::CRON_HOOKS as $hook ) {
 			wp_clear_scheduled_hook( $hook );
 		}
+		// Scheduled with the cleanup frequency as its argument, which wp_clear_scheduled_hook() would need.
+		wp_unschedule_hook( Problem_Log::CRON_HOOK );
 	}
 
 	/**

@@ -68,7 +68,9 @@ class Admin {
 	 * @return void
 	 */
 	public function enqueue_styles() {
-		wp_enqueue_style( $this->plugin_name, plugin_dir_url( __FILE__ ) . 'css/wp-rest-cache-admin.css', [], $this->version, 'all' );
+		// The file's modification time, so browsers load a changed stylesheet also before the plugin's version changes.
+		$css_version = $this->version . '.' . (int) filemtime( __DIR__ . '/css/wp-rest-cache-admin.css' );
+		wp_enqueue_style( $this->plugin_name, plugin_dir_url( __FILE__ ) . 'css/wp-rest-cache-admin.css', [], $css_version, 'all' );
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- read-only page/sub markers.
 		$page = isset( $_GET['page'] ) ? filter_var( $_GET['page'], FILTER_SANITIZE_FULL_SPECIAL_CHARS ) : null;
 		$sub  = isset( $_GET['sub'] ) ? filter_var( $_GET['sub'], FILTER_SANITIZE_FULL_SPECIAL_CHARS ) : null;

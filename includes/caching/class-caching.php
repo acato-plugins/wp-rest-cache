@@ -11,6 +11,7 @@
 
 namespace WP_Rest_Cache_Plugin\Includes\Caching;
 
+use WP_Rest_Cache_Plugin\Includes\Logging\Problem_Log;
 use WP_Rest_Cache_Plugin\Includes\Util;
 
 /**
@@ -2507,7 +2508,7 @@ class Caching {
 
 		// Checking that the tables exist costs a query that no cache can save, so only do it on admin pages (e.g. after
 		// a database restore without the tables). Elsewhere a missing table makes every lookup a cache miss.
-		if ( self::DB_VERSION === $version && ( ! is_admin() || wp_doing_ajax() || $this->tables_exist() ) ) {
+		if ( self::DB_VERSION === $version && ( ! is_admin() || wp_doing_ajax() || $this->all_tables_exist() ) ) {
 			return;
 		}
 
@@ -2567,18 +2568,39 @@ class Caching {
 	/**
 	 * Check whether both plugin tables exist.
 	 *
-	 * This runs on every request, so both tables are checked with a single query.
+	 * Both tables are checked with a single query.
 	 *
 	 * @since 2026.4.6 Public, to check a site of a network before its caches are flushed.
 	 *
 	 * @return bool True if both tables exist.
 	 */
 	public function tables_exist() {
-		global $wpdb;
-
-		$tables = $wpdb->get_col( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $wpdb->prefix . 'wrc_' ) . '%' ) );
+		$tables = $this->get_plugin_tables();
 
 		return in_array( $this->db_table_caches, $tables, true ) && in_array( $this->db_table_relations, $tables, true );
+	}
+
+	/**
+	 * Check whether all tables of the plugin exist, the problem log table included, with a single query.
+	 *
+	 * @return bool True if all tables exist.
+	 */
+	private function all_tables_exist() {
+		$tables = $this->get_plugin_tables();
+
+		return in_array( $this->db_table_caches, $tables, true ) && in_array( $this->db_table_relations, $tables, true )
+			&& in_array( Problem_Log::get_table_name(), $tables, true );
+	}
+
+	/**
+	 * Get the names of the plugin's tables of the current site that exist.
+	 *
+	 * @return string[] The table names.
+	 */
+	private function get_plugin_tables() {
+		global $wpdb;
+
+		return $wpdb->get_col( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $wpdb->prefix . 'wrc_' ) . '%' ) );
 	}
 
 	/**
@@ -2811,6 +2833,22 @@ class Caching {
 				return false;
 			}
 		}
+
+		$log_table = Problem_Log::get_table_name();
+		$query     = $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $log_table ) );
+		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- Prepared on the line above.
+		if ( self::DB_VERSION !== $version || $log_table !== $wpdb->get_var( $query ) ) {
+			include_once ABSPATH . 'wp-admin/includes/upgrade.php';
+			dbDelta( Problem_Log::get_table_sql( $log_table ) );
+
+			// dbDelta() doesn't report errors. A table that couldn't be created fails the upgrade, so the next attempt
+			// waits UPGRADE_LOCK_TIMEOUT instead of running on every admin page load.
+			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- Prepared above.
+			if ( $log_table !== $wpdb->get_var( $query ) || ! $this->refresh_upgrade_lock() ) {
+				return false;
+			}
+		}
+		Problem_Log::add_default_settings();
 
 		if ( version_compare( '2019.4.0', $version, '>' ) ) {
 			$this->upgrade_2019_4_0();
