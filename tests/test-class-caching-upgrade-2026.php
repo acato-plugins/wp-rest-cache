@@ -1,7 +1,8 @@
 <?php
 /**
  * Tests for the 2026.x database upgrade paths: from 2026.3.1 (database version 2026.1.0), from 2026.4.0 - 2026.4.2
- * (database version 2026.4.0) and a fresh install.
+ * (database version 2026.4.0), from 2026.4.3 - 2026.4.4 (database version 2026.4.3), from 2026.4.5 (database version
+ * 2026.4.5) and a fresh install.
  *
  * @package WP_Rest_Cache_Plugin
  */
@@ -30,7 +31,7 @@ class Test_Caching_Upgrade_2026 extends WP_UnitTestCase {
 	private $relations_table;
 
 	/**
-	 * Re-create the plugin tables exactly as 2026.3.1 up to and including 2026.4.2 created them.
+	 * Re-create the plugin tables exactly as 2026.3.1 up to and including 2026.4.5 created them.
 	 */
 	public function set_up() {
 		parent::set_up();
@@ -97,29 +98,31 @@ class Test_Caching_Upgrade_2026 extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Upgrading a 2026.3.1 site keeps all keys and data, adds the `expiration` index without database errors and
-	 * flushes all caches once (the 2026.4.0 security upgrade).
+	 * Data provider: the database versions to upgrade from, and whether that upgrade flushes all caches (the security
+	 * upgrades of 2026.4.0, 2026.4.3 and 2026.4.5 do).
+	 *
+	 * @return array<string,array{0:string,1:bool}>
 	 */
-	public function test_upgrade_from_2026_3_1() {
-		update_option( 'wp_rest_cache_database_version', '2026.1.0', false );
-		$cache_id = $this->seed_cache_with_relation();
-
-		$errors = $this->count_database_errors();
-		Caching::get_instance()->update_database_structure();
-
-		$this->assertSame( $errors, $this->count_database_errors(), 'The upgrade should not cause database errors' );
-		$this->assertSame( Caching::DB_VERSION, get_option( 'wp_rest_cache_database_version' ) );
-		$this->assert_current_schema();
-
-		$this->assertSame( 1, strtotime( $this->column_value( $cache_id, 'expiration' ) ), 'The cache should be flushed' );
-		$this->assertSame( '1', $this->column_value( $cache_id, 'deleted' ), 'The cache should be marked as deleted' );
+	public function provide_upgrade_versions() {
+		return [
+			'2026.3.1 (database version 2026.1.0)'            => [ '2026.1.0', true ],
+			'2026.4.0 - 2026.4.2 (database version 2026.4.0)' => [ '2026.4.0', true ],
+			'2026.4.3 - 2026.4.4 (database version 2026.4.3)' => [ '2026.4.3', true ],
+			'2026.4.5 (database version 2026.4.5)'            => [ '2026.4.5', false ],
+		];
 	}
 
 	/**
-	 * Upgrading a 2026.4.0 - 2026.4.2 site adds the `expiration` index, but doesn't flush the caches a second time.
+	 * Upgrading keeps all keys and data, adds the `stale_caches` index without database errors, and only flushes all
+	 * caches when a security upgrade since that version requires it.
+	 *
+	 * @dataProvider provide_upgrade_versions
+	 *
+	 * @param string $version       The database version before the upgrade.
+	 * @param bool   $expects_flush Whether the upgrade should flush all caches.
 	 */
-	public function test_upgrade_from_2026_4_0_does_not_flush_caches_again() {
-		update_option( 'wp_rest_cache_database_version', '2026.4.0', false );
+	public function test_upgrade( $version, $expects_flush ) {
+		update_option( 'wp_rest_cache_database_version', $version, false );
 		$cache_id = $this->seed_cache_with_relation();
 
 		$errors = $this->count_database_errors();
@@ -129,8 +132,13 @@ class Test_Caching_Upgrade_2026 extends WP_UnitTestCase {
 		$this->assertSame( Caching::DB_VERSION, get_option( 'wp_rest_cache_database_version' ) );
 		$this->assert_current_schema();
 
-		$this->assertSame( self::FAR_FUTURE, $this->column_value( $cache_id, 'expiration' ) );
-		$this->assertSame( '0', $this->column_value( $cache_id, 'deleted' ) );
+		if ( $expects_flush ) {
+			$this->assertSame( 1, strtotime( $this->column_value( $cache_id, 'expiration' ) ), 'The cache should be flushed' );
+			$this->assertSame( '1', $this->column_value( $cache_id, 'deleted' ), 'The cache should be marked as deleted' );
+		} else {
+			$this->assertSame( self::FAR_FUTURE, $this->column_value( $cache_id, 'expiration' ), 'The cache should not be flushed' );
+			$this->assertSame( '0', $this->column_value( $cache_id, 'deleted' ) );
+		}
 	}
 
 	/**
@@ -155,8 +163,10 @@ class Test_Caching_Upgrade_2026 extends WP_UnitTestCase {
 	 */
 	public function provide_versions_without_relations_primary_key() {
 		return [
-			'2026.3.1 (database version 2026.1.0)'         => [ '2026.1.0' ],
+			'2026.3.1 (database version 2026.1.0)'            => [ '2026.1.0' ],
 			'2026.4.0 - 2026.4.2 (database version 2026.4.0)' => [ '2026.4.0' ],
+			'2026.4.3 - 2026.4.4 (database version 2026.4.3)' => [ '2026.4.3' ],
+			'2026.4.5 (database version 2026.4.5)'            => [ '2026.4.5' ],
 		];
 	}
 
@@ -214,6 +224,43 @@ class Test_Caching_Upgrade_2026 extends WP_UnitTestCase {
 
 		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery
 		$this->assertSame( '1', $wpdb->get_var( "SELECT COUNT(*) FROM `{$this->relations_table}`" ) );
+	}
+
+	/**
+	 * A relation written to the old table between the copy and the swap of the rebuild is kept.
+	 */
+	public function test_relations_written_during_the_rebuild_are_kept() {
+		global $wpdb;
+
+		$this->recreate_relations_without_primary_key();
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery
+		$wpdb->query( "INSERT INTO `{$this->relations_table}` VALUES (6041, '12', 'post'), (6041, '12', 'post')" );
+		update_option( 'wp_rest_cache_database_version', '2026.4.5', false );
+
+		// Right before the swap, another request writes a relation to the old table.
+		$relations_table = $this->relations_table;
+		$write_relation  = function ( $query ) use ( $wpdb, $relations_table, &$write_relation ) {
+			if ( 0 === strpos( $query, "RENAME TABLE `{$relations_table}`" ) ) {
+				remove_filter( 'query', $write_relation );
+				$wpdb->query( "INSERT INTO `{$relations_table}` VALUES (6042, '13', 'post')" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery
+			}
+			return $query;
+		};
+		add_filter( 'query', $write_relation );
+
+		Caching::get_instance()->update_database_structure();
+		remove_filter( 'query', $write_relation );
+
+		$this->assert_current_schema();
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery
+		$rows = $wpdb->get_results( "SELECT cache_id, object_id, object_type FROM `{$this->relations_table}` ORDER BY cache_id", ARRAY_A );
+		$this->assertSame(
+			[
+				[ 'cache_id' => '6041', 'object_id' => '12', 'object_type' => 'post' ],
+				[ 'cache_id' => '6042', 'object_id' => '13', 'object_type' => 'post' ],
+			],
+			$rows
+		);
 	}
 
 	/**

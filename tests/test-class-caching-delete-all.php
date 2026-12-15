@@ -65,16 +65,30 @@ class Test_Caching_Delete_All extends Caching_Test_Case {
 	}
 
 	/**
-	 * Flushing all caches works in primary key chunks, and still flushes every cache.
+	 * Flushing all caches works in primary key chunks (one UPDATE per chunk), and still flushes every cache.
 	 */
 	public function test_flushes_all_caches_in_chunks() {
+		global $wpdb;
+
 		add_filter( 'wp_rest_cache/flush_chunk_size', fn() => 2 );
 		$ids = [];
 		for ( $i = 0; $i < 5; $i++ ) {
 			$ids[] = $this->insert_cache();
 		}
 
+		$updates      = 0;
+		$count_update = function ( $query ) use ( &$updates, $wpdb ) {
+			if ( 0 === strpos( ltrim( $query ), "UPDATE `{$wpdb->prefix}wrc_caches`" ) ) {
+				++$updates;
+			}
+			return $query;
+		};
+		add_filter( 'query', $count_update );
+
 		$this->assertSame( 5, (int) Caching::get_instance()->delete_all_caches( true ) );
+
+		remove_filter( 'query', $count_update );
+		$this->assertSame( 3, $updates, '5 caches in chunks of 2 take 3 UPDATE queries' );
 
 		foreach ( $ids as $id ) {
 			$this->assertExpired( $id );

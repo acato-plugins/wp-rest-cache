@@ -92,6 +92,105 @@ class Test_Caching_Upgrade_Lock extends Caching_Test_Case {
 
 		$this->assertNotExpired( $cache_id, 'The 2026.4.0 upgrade should not have run twice' );
 		$this->assertNull( $this->lock_value() );
+		$this->assertFalse( wp_cache_get( 'wp_rest_cache_database_version', 'options' ), 'The stale cached version should be removed' );
+	}
+
+	/**
+	 * An upgrade that dies half-way through the flush doesn't store the new version, so the next request runs it again
+	 * and finishes it.
+	 */
+	public function test_an_upgrade_that_dies_half_way_is_retried() {
+		global $wpdb;
+
+		update_option( 'wp_rest_cache_database_version', '2026.4.3', false );
+		add_filter( 'wp_rest_cache/flush_chunk_size', fn() => 1 );
+		$ids = [ $this->insert_cache(), $this->insert_cache(), $this->insert_cache() ];
+
+		// The request dies at the second flush chunk.
+		$chunks = 0;
+		$die    = function ( $query ) use ( &$chunks, $wpdb ) {
+			if ( 0 === strpos( ltrim( $query ), "UPDATE `{$wpdb->prefix}wrc_caches`" ) && 2 === ++$chunks ) {
+				throw new RuntimeException( 'The request died.' );
+			}
+			return $query;
+		};
+		add_filter( 'query', $die );
+		try {
+			Caching::get_instance()->update_database_structure();
+			$this->fail( 'The upgrade should have died.' );
+		} catch ( RuntimeException $e ) {
+			$this->assertSame( 'The request died.', $e->getMessage() );
+		}
+		remove_filter( 'query', $die );
+
+		$this->assertSame( '2026.4.3', $this->database_version(), 'The version should not be stored before the upgrade finished' );
+		$this->assertNotExpired( $ids[2], 'Precondition: the flush stopped half-way' );
+
+		Caching::get_instance()->update_database_structure();
+
+		$this->assertSame( Caching::DB_VERSION, $this->database_version() );
+		foreach ( $ids as $id ) {
+			$this->assertExpired( $id );
+		}
+		$this->assertNull( $this->lock_value() );
+	}
+
+	/**
+	 * When another request takes over the lock during the upgrade, this request stops, doesn't store the version and
+	 * leaves the lock of the other request alone.
+	 */
+	public function test_stops_when_another_request_takes_over_the_lock() {
+		global $wpdb;
+
+		update_option( 'wp_rest_cache_database_version', '2026.4.3', false );
+		$cache_id = $this->insert_cache();
+
+		// Another request takes over the lock right before the flush starts.
+		add_filter(
+			'wp_rest_cache/flush_chunk_size',
+			function ( $chunk_size ) use ( $wpdb ) {
+				$wpdb->update( $wpdb->options, [ 'option_value' => 'other request' ], [ 'option_name' => Caching::UPGRADE_LOCK_OPTION ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				return $chunk_size;
+			}
+		);
+
+		Caching::get_instance()->update_database_structure();
+
+		$this->assertSame( '2026.4.3', $this->database_version() );
+		$this->assertNotExpired( $cache_id, 'The flush should stop once the lock is lost' );
+		$this->assertSame( 'other request', $this->lock_value(), 'The lock of the other request should be left alone' );
+	}
+
+	/**
+	 * Releasing the lock doesn't delete a lock another request took over.
+	 */
+	public function test_release_leaves_a_lock_of_another_request_alone() {
+		global $wpdb;
+
+		$caching = Caching::get_instance();
+		$this->assertTrue( $this->invoke_private( $caching, 'acquire_upgrade_lock', [] ) );
+		$wpdb->update( $wpdb->options, [ 'option_value' => 'other request' ], [ 'option_name' => Caching::UPGRADE_LOCK_OPTION ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+
+		$this->invoke_private( $caching, 'release_upgrade_lock', [] );
+
+		$this->assertSame( 'other request', $this->lock_value() );
+	}
+
+	/**
+	 * Refreshing the lock keeps it, also within the same second, and fails once another request has taken it over.
+	 */
+	public function test_refresh_keeps_the_lock_until_another_request_takes_it_over() {
+		global $wpdb;
+
+		$caching = Caching::get_instance();
+		$this->assertTrue( $this->invoke_private( $caching, 'acquire_upgrade_lock', [] ) );
+		$this->assertTrue( $this->invoke_private( $caching, 'refresh_upgrade_lock', [] ) );
+		$this->assertTrue( $this->invoke_private( $caching, 'refresh_upgrade_lock', [] ) );
+
+		$wpdb->update( $wpdb->options, [ 'option_value' => 'other request' ], [ 'option_name' => Caching::UPGRADE_LOCK_OPTION ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+
+		$this->assertFalse( $this->invoke_private( $caching, 'refresh_upgrade_lock', [] ) );
+		$this->assertSame( 'other request', $this->lock_value() );
 	}
 
 	/**

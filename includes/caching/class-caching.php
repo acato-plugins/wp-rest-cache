@@ -44,6 +44,13 @@ class Caching {
 	const UPGRADE_LOCK_TIMEOUT = 900;
 
 	/**
+	 * The value of the upgrade lock this request wrote, while it holds the lock. Null when it doesn't hold it.
+	 *
+	 * @var string|null
+	 */
+	private $upgrade_lock_value = null;
+
+	/**
 	 * The table name for the table where caches are stored together with their statistics.
 	 *
 	 * @var string TABLE_CACHES The table name for the table where caches are stored.
@@ -826,7 +833,8 @@ class Caching {
 	 * @param bool         $delete       True if caches need to be deleted instead of flushed.
 	 * @param string|false $cache_filter Optional filter identifier passed to wp_rest_cache/filtered_cache_keys.
 	 *
-	 * @return int  The number of deleted caches.
+	 * @return int|false The number of deleted caches, or false on a database error (or, during a database upgrade, when
+	 *                   another request has taken over the upgrade lock).
 	 */
 	public function delete_all_caches( $delete, $cache_filter = false ) {
 		global $wpdb;
@@ -933,6 +941,11 @@ class Caching {
 
 		// Start from the lowest ID, there can be a large gap of deleted caches before it.
 		for ( $from = (int) $range->min_id - 1; $from < (int) $range->max_id; $from += $chunk_size ) {
+			// During a database upgrade, stop as soon as another request has taken over the upgrade lock.
+			if ( null !== $this->upgrade_lock_value && ! $this->refresh_upgrade_lock() ) {
+				return false;
+			}
+
 			$sql =
 				"UPDATE `{$this->db_table_caches}`
 					SET `expiration` = %s,
@@ -1715,20 +1728,21 @@ class Caching {
 		$flushed    = date_i18n( 'Y-m-d H:i:s', 1 );
 		$now        = date_i18n( 'Y-m-d H:i:s', $this->get_expiration_now() );
 
-		// Pass 1: flushed or expired caches, most hit first. Uses the `expiration` index, so only these rows are
-		// sorted. Unlimited caches have an expiration of 1970-01-01 00:00:00, which is excluded by `expiration` > flushed.
+		// Pass 1: flushed or expired caches, most hit first. Uses the `stale_caches` index, so only these rows are
+		// sorted. Unlimited caches have an expiration of 1970-01-01 00:00:00, which is excluded by `expiration` >= flushed.
 		$keyset = '';
 		do {
 			$sql =
 				"SELECT *
 				FROM `{$this->db_table_caches}`
 				WHERE `cache_type` = 'endpoint'
-				AND ( `expiration` = %s OR ( `expiration` > %s AND `expiration` < %s ) )
+				AND `expiration` >= %s
+				AND `expiration` < %s
 				{$keyset}
 				ORDER BY `cache_hits` DESC, `cache_id` ASC
 				LIMIT %d";
 			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-			$results = $wpdb->get_results( $wpdb->prepare( $sql, $flushed, $flushed, $now, $chunk_size ), ARRAY_A );
+			$results = $wpdb->get_results( $wpdb->prepare( $sql, $flushed, $now, $chunk_size ), ARRAY_A );
 
 			if ( $this->regenerate_caches( $results, $regenerate_number ) ) {
 				return;
@@ -1771,12 +1785,11 @@ class Caching {
 				FROM `{$this->db_table_caches}`
 				WHERE `cache_id` > %d
 				AND `cache_type` = 'endpoint'
-				AND `expiration` <> %s
 				AND ( `expiration` < %s OR `expiration` >= %s )
 				ORDER BY `cache_id` ASC
 				LIMIT %d";
 			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-			$results = $wpdb->get_results( $wpdb->prepare( $sql, $last_cache_id, $flushed, $flushed, $now, $chunk_size ), ARRAY_A );
+			$results = $wpdb->get_results( $wpdb->prepare( $sql, $last_cache_id, $flushed, $now, $chunk_size ), ARRAY_A );
 
 			if ( $this->regenerate_caches( $results, $regenerate_number ) ) {
 				return;
@@ -2064,8 +2077,17 @@ class Caching {
 
 		try {
 			// Another request may have finished the upgrade in the meantime, so don't trust a cached option value.
-			$version = $this->get_database_version_uncached();
-			$this->run_database_upgrade( $version );
+			$uncached_version = $this->get_database_version_uncached();
+			if ( $uncached_version !== $version ) {
+				// A stale persistent object cache would otherwise make every request take the lock again.
+				wp_cache_delete( 'wp_rest_cache_database_version', 'options' );
+			}
+
+			// The version is only stored once every step has finished. If this request dies or loses the lock before
+			// that, the next request runs the whole upgrade again (each step can safely run twice).
+			if ( $this->run_database_upgrade( $uncached_version ) && self::DB_VERSION !== $uncached_version && $this->refresh_upgrade_lock() ) {
+				update_option( 'wp_rest_cache_database_version', self::DB_VERSION, false );
+			}
 		} finally {
 			$this->release_upgrade_lock();
 		}
@@ -2114,17 +2136,19 @@ class Caching {
 	private function acquire_upgrade_lock() {
 		global $wpdb;
 
-		$now = time();
+		$now        = time();
+		$lock_value = $this->new_upgrade_lock_value();
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$inserted = $wpdb->query(
 			$wpdb->prepare(
 				"INSERT IGNORE INTO `{$wpdb->options}` ( `option_name`, `option_value`, `autoload` ) VALUES ( %s, %s, 'no' )",
 				self::UPGRADE_LOCK_OPTION,
-				$now
+				$lock_value
 			)
 		);
 		if ( $inserted ) {
+			$this->upgrade_lock_value = $lock_value;
 			return true;
 		}
 
@@ -2139,35 +2163,99 @@ class Caching {
 		}
 
 		// Stale lock: take it over, only one request can win this conditional update.
+		if ( ! $this->replace_upgrade_lock_value( $locked_at, $lock_value ) ) {
+			return false;
+		}
+		$this->upgrade_lock_value = $lock_value;
+
+		return true;
+	}
+
+	/**
+	 * Get a new, unique value for the upgrade lock: the current time (used to detect a stale lock), followed by a random
+	 * part, so the request that wrote it can tell the lock is still its own.
+	 *
+	 * @return string The lock value.
+	 */
+	private function new_upgrade_lock_value() {
+		return time() . '|' . wp_generate_password( 12, false );
+	}
+
+	/**
+	 * Replace the value of the upgrade lock, but only if it still has the expected value.
+	 *
+	 * @param string $expected The value the lock should have now.
+	 * @param string $value    The new value.
+	 *
+	 * @return bool True if the lock had the expected value and was updated.
+	 */
+	private function replace_upgrade_lock_value( $expected, $value ) {
+		global $wpdb;
+
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		return (bool) $wpdb->query(
 			$wpdb->prepare(
 				"UPDATE `{$wpdb->options}` SET `option_value` = %s WHERE `option_name` = %s AND `option_value` = %s",
-				$now,
+				$value,
 				self::UPGRADE_LOCK_OPTION,
-				$locked_at
+				$expected
 			)
 		);
 	}
 
 	/**
-	 * Release the database upgrade lock.
+	 * Refresh the upgrade lock this request holds, so it doesn't go stale during a long upgrade.
+	 *
+	 * @return bool True if this request still holds the lock, false if another request has taken it over.
+	 */
+	private function refresh_upgrade_lock() {
+		if ( null === $this->upgrade_lock_value ) {
+			return false;
+		}
+
+		// A new unique value is always a change, so a refresh within the same second doesn't look like a lost lock.
+		$lock_value = $this->new_upgrade_lock_value();
+		if ( ! $this->replace_upgrade_lock_value( $this->upgrade_lock_value, $lock_value ) ) {
+			$this->upgrade_lock_value = null;
+			return false;
+		}
+		$this->upgrade_lock_value = $lock_value;
+
+		return true;
+	}
+
+	/**
+	 * Release the database upgrade lock, but only if this request still holds it.
 	 *
 	 * @return void
 	 */
 	private function release_upgrade_lock() {
 		global $wpdb;
 
+		if ( null === $this->upgrade_lock_value ) {
+			return;
+		}
+
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		$wpdb->delete( $wpdb->options, [ 'option_name' => self::UPGRADE_LOCK_OPTION ], [ '%s' ] );
+		$wpdb->delete(
+			$wpdb->options,
+			[
+				'option_name'  => self::UPGRADE_LOCK_OPTION,
+				'option_value' => $this->upgrade_lock_value,
+			],
+			[ '%s', '%s' ]
+		);
+		$this->upgrade_lock_value = null;
 	}
 
 	/**
 	 * Create or update the database tables and run the version specific upgrades.
 	 *
+	 * Stops as soon as another request has taken over the upgrade lock, or a flush fails.
+	 *
 	 * @param string|false $version The database version before the upgrade, false on a fresh install.
 	 *
-	 * @return void
+	 * @return bool True if every step has finished.
 	 */
 	private function run_database_upgrade( $version ) {
 		global $wpdb;
@@ -2205,7 +2293,9 @@ class Caching {
 
 			dbDelta( $sql_caches );
 
-			update_option( 'wp_rest_cache_database_version', self::DB_VERSION, false );
+			if ( ! $this->refresh_upgrade_lock() ) {
+				return false;
+			}
 		}
 
 		$query = $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $this->db_table_relations ) );
@@ -2217,24 +2307,33 @@ class Caching {
 
 			if ( $this->db_table_relations === $current_db_version && ! $this->has_primary_key( $this->db_table_relations ) ) {
 				$this->rebuild_relations_table();
+
+				if ( ! $this->refresh_upgrade_lock() ) {
+					return false;
+				}
 			}
 
 			dbDelta( $this->get_relations_table_sql( $this->db_table_relations ) );
 
-			update_option( 'wp_rest_cache_database_version', self::DB_VERSION, false );
+			if ( ! $this->refresh_upgrade_lock() ) {
+				return false;
+			}
 		}
 
 		if ( version_compare( '2019.4.0', $version, '>' ) ) {
 			$this->upgrade_2019_4_0();
 		}
 
+		// Each of these flushes all caches, which returns false on a database error or when the lock was lost.
 		if ( $version && version_compare( '2026.4.0', $version, '>' ) ) {
-			$this->upgrade_2026_4_0();
+			return false !== $this->upgrade_2026_4_0();
 		} elseif ( $version && version_compare( '2026.4.3', $version, '>' ) ) {
-			$this->upgrade_2026_4_3();
+			return false !== $this->upgrade_2026_4_3();
 		} elseif ( $version && version_compare( '2026.4.5', $version, '>' ) ) {
-			$this->upgrade_2026_4_5();
+			return false !== $this->upgrade_2026_4_5();
 		}
+
+		return true;
 	}
 
 	/**
@@ -2277,8 +2376,7 @@ class Caching {
 	 * acts as a plain INSERT, so duplicates got in, the PRIMARY KEY could no longer be added ("Duplicate entry ... for
 	 * key PRIMARY") and the duplicates kept growing. dbDelta() can't remove duplicates, so the relations are copied to
 	 * a new table that has the PRIMARY KEY (INSERT IGNORE skips the duplicates), which then atomically replaces the old
-	 * table. Relations inserted between the copy and the swap are lost: those caches aren't flushed when their objects
-	 * change, until they expire.
+	 * table. Relations inserted into the old table between the copy and the swap are copied once more after the swap.
 	 *
 	 * @return void
 	 */
@@ -2310,6 +2408,12 @@ class Caching {
 			return;
 		}
 
+		// Relations written to the old table between the copy and the swap; the others are skipped as duplicates.
+		$wpdb->query(
+			"INSERT IGNORE INTO `{$this->db_table_relations}` ( `cache_id`, `object_id`, `object_type` )
+			SELECT `cache_id`, `object_id`, `object_type` FROM `{$old_table}`"
+		);
+
 		$wpdb->query( "DROP TABLE IF EXISTS `{$old_table}`" );
 		// phpcs:enable
 	}
@@ -2318,30 +2422,30 @@ class Caching {
 	 * Delete all caches, as caches created before this version could contain responses generated for authenticated
 	 * users (e.g. through Application Passwords), which were served to all visitors.
 	 *
-	 * @return void
+	 * @return int|false The number of flushed caches, or false on a database error or when the upgrade lock was lost.
 	 */
 	private function upgrade_2026_4_0() {
-		$this->delete_all_caches( true );
+		return $this->delete_all_caches( true );
 	}
 
 	/**
 	 * Delete all caches, as caches created before this version could contain responses generated for a request body
 	 * or method override sent by a visitor, which were served to all visitors.
 	 *
-	 * @return void
+	 * @return int|false The number of flushed caches, or false on a database error or when the upgrade lock was lost.
 	 */
 	private function upgrade_2026_4_3() {
-		$this->delete_all_caches( true );
+		return $this->delete_all_caches( true );
 	}
 
 	/**
 	 * Delete all caches, as caches created before this version could contain responses generated for a query string
 	 * that differs from the one in the cache key, which were served to all visitors.
 	 *
-	 * @return void
+	 * @return int|false The number of flushed caches, or false on a database error or when the upgrade lock was lost.
 	 */
 	private function upgrade_2026_4_5() {
-		$this->delete_all_caches( true );
+		return $this->delete_all_caches( true );
 	}
 
 	/**
