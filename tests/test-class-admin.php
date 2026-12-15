@@ -23,14 +23,19 @@ class Test_Admin extends Caching_Test_Case {
 	/** @var Admin */
 	private $admin;
 
+	/** @var array<string,string> The original value of the wp_plugin_paths global. */
+	private $wp_plugin_paths;
+
 	public function set_up() {
 		parent::set_up();
 		$this->admin = new Admin( 'wp-rest-cache', '2026.2.0' );
 		delete_option( 'wp_rest_cache_admin_notices' );
 		wp_clear_scheduled_hook( self::CRON_HOOK );
+		$this->wp_plugin_paths = $GLOBALS['wp_plugin_paths'] ?? [];
 	}
 
 	public function tear_down() {
+		$GLOBALS['wp_plugin_paths'] = $this->wp_plugin_paths;
 		wp_clear_scheduled_hook( self::CRON_HOOK );
 		parent::tear_down();
 	}
@@ -310,10 +315,11 @@ class Test_Admin extends Caching_Test_Case {
 	 * WP REST Cache is also recognised when it is installed in a folder with another name.
 	 */
 	public function test_wp_rest_cache_is_recognised_by_its_actual_location() {
-		$plugin = plugin_basename( dirname( __DIR__ ) . '/wp-rest-cache.php' );
+		// Make plugin_basename() resolve this copy as if it was installed in the folder wp-rest-cache-renamed.
+		$GLOBALS['wp_plugin_paths'][ wp_normalize_path( WP_PLUGIN_DIR . '/wp-rest-cache-renamed' ) ] = wp_normalize_path( dirname( __DIR__ ) );
 
-		$this->admin->activated_plugin( $plugin, false );
-		$this->admin->deactivated_plugin( $plugin );
+		$this->admin->activated_plugin( 'wp-rest-cache-renamed/wp-rest-cache.php', false );
+		$this->admin->deactivated_plugin( 'wp-rest-cache-renamed/wp-rest-cache.php' );
 
 		$this->assertEmpty( get_option( 'wp_rest_cache_admin_notices', [] ) );
 	}
