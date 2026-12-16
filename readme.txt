@@ -4,7 +4,7 @@ Tags: cache, wp-rest-api, api, rest, rest cache
 Requires at least: 6.4
 Tested up to: 7.2
 Requires PHP: 7.0
-Stable tag: 2026.4.5
+Stable tag: 2026.4.6
 License: GPLv3
 License URI: http://www.gnu.org/licenses/gpl.html
 
@@ -210,6 +210,32 @@ You can report security bugs through the Patchstack Vulnerability Disclosure Pro
 5. Cache details page - Cache data.
 
 == Changelog ==
+
+= 2026.4.6 =
+Release Date: December 16th, 2026
+
+Feature: Problem log (Settings > WP REST Cache > Log), off by default. When turned on, it records wrong return values of the plugin's filters, wrong stored settings and `WP_REST_CACHE_*` constants, database errors of the plugin's own queries and wrong arguments to its public methods, with the filter callback, option, constant or method they came from. Entries are kept for a retention period (default 30 days) and removed by a daily, weekly or monthly cleanup (filter `wp_rest_cache/log_cleanup_time`). On a multisite the network administrator sets these for all sites. Includes a Site Health test.
+Feature: Added a "Settings" link to the network admin Plugins page.
+Improvement: Fewer queries per cache hit. With a persistent object cache, hits are counted in the object cache and written to the database every few minutes (filter `wp_rest_cache/count_hits_in_object_cache`). The options read on every request are now autoloaded.
+Improvement: Caches are deleted, cleaned up, flushed and related in batches. Flushing all caches runs in chunks (filter `wp_rest_cache/flush_chunk_size`).
+Improvement: New indexes on the caches table, so the cleanup, purge and regenerate crons, flushing by endpoint and the cache list in the wp-admin no longer scan the whole table.
+Improvement: The database upgrade runs in one request at a time, behind a lock, and is retried when it fails. A relations table without its primary key (the cause of `Duplicate entry … for key 'PRIMARY'` errors during the upgrade) is repaired.
+Improvement: Regeneration stops after a time budget (filter `wp_rest_cache/regenerate_time_budget`) and only looks for evicted transients with an external object cache (filter `wp_rest_cache/regenerate_missing_transients`).
+Improvement: On WordPress 7.2 and up, cache hits send the `Access-Control-Allow-Methods` header the way core does, through the `rest_allowed_cors_methods` filter.
+Fix: An allowed endpoint that returns a string, number or boolean caused a fatal error.
+Fix: Approving or unapproving a comment didn't flush caches. With `wp_rest_cache/flush_on_meta_update`, added and deleted meta didn't flush either.
+Fix: The `WP_REST_CACHE_REGENERATE` constant never scheduled the regenerate cron.
+Fix: Term changes didn't fire `wp_rest_cache/pre_delete_related_caches`.
+Fix: On a multisite, flushes after `switch_to_blog()` used the tables of the first site. A network deactivation now cleans up every site and removes the Must-Use plugin.
+Fix: With Memcache, a timeout of 0 (unlimited) expired immediately. A failed flush was reported as a success. A search containing `&` in the wp-admin never matched. The Must-Use plugin assumed the `wp-rest-cache` folder.
+Fix: A `wp_rest_cache/skip_caching` or `wp_rest_cache/cache_key` callback that throws while a response is saved (e.g. in PublishPress Revisions Pro 3.5.15) no longer causes a fatal error; that response isn't cached.
+Fix: Activating or deactivating WP REST Cache showed its own "plugin (de)activated" notices.
+Backwards compatibility: Requires WordPress 6.4 or higher.
+Backwards compatibility: Allowed and disallowed endpoints are matched on the REST route: the endpoint itself or a sub route of it (`wp/v2/posts` matches `wp/v2/posts/12`, not `wp/v2/posts-private`). A regular expression must match from the start of the route.
+Backwards compatibility: The cache key and skip filters run again before a response is saved. A `wp_rest_cache/cache_key` callback added after the Must-Use plugin ran (in a regular plugin or theme) now prevents caching, with a `_doing_it_wrong()` notice: move it to a Must-Use plugin.
+Backwards compatibility: `wp_rest_cache/pre_output_headers` callbacks no longer get the cached `Access-Control-Allow-Methods` header.
+Backwards compatibility: With regeneration enabled, caches that expired more than 30 days ago are purged (filter `wp_rest_cache/stale_cache_grace_period`). A regenerate number of 0 or less regenerates nothing. The cache list shows at most 200 caches per page.
+Backwards compatibility: Values of the wrong type are now checked. Filters `flush_on_meta_update`, `flush_on_set_terms` and `display_clear_cache_button` returning a truthy value (e.g. `1`) now act like `true`, and `disable_cors_headers` returning a falsy value like `false`. A filter, setting or constant that can't be converted to its type uses its default. `WP_REST_CACHE_MEMCACHE_USED` set to `1` now counts as `true`. An unknown regenerate schedule uses `twicedaily`. A flush method or hook called with an unusable argument (e.g. an array as ID) does nothing.
 
 = 2026.4.5 =
 Release Date: November 30th, 2026

@@ -58,7 +58,7 @@ class Plugin {
 	 */
 	public function __construct() {
 		$this->plugin_name = 'wp-rest-cache';
-		$this->version     = '2026.4.5';
+		$this->version     = '2026.4.6';
 
 		$this->define_admin_hooks();
 		$this->define_api_hooks();
